@@ -42,6 +42,38 @@ function ConfigureContent() {
   const storyRef = useRef(null);
   const parallaxInited = useRef(false);
   const optionsRowRef = useRef(null);
+  const optionsDragRef = useRef({ isDown: false, startX: 0, scrollLeft: 0, dragged: false });
+
+  const handleOptionsMouseDown = (e) => {
+    if (!optionsRowRef.current) return;
+    optionsDragRef.current = {
+      isDown: true,
+      startX: e.pageX - optionsRowRef.current.offsetLeft,
+      scrollLeft: optionsRowRef.current.scrollLeft,
+      dragged: false,
+    };
+  };
+
+  const handleOptionsMouseMove = (e) => {
+    const drag = optionsDragRef.current;
+    if (!drag.isDown || !optionsRowRef.current) return;
+    const x = e.pageX - optionsRowRef.current.offsetLeft;
+    const walk = x - drag.startX;
+    if (Math.abs(walk) > 4) {
+      drag.dragged = true;
+      e.preventDefault();
+      optionsRowRef.current.scrollLeft = drag.scrollLeft - walk;
+    }
+  };
+
+  const handleOptionsMouseUpOrLeave = () => {
+    optionsDragRef.current.isDown = false;
+    if (optionsDragRef.current.dragged) {
+      setTimeout(() => {
+        optionsDragRef.current.dragged = false;
+      }, 0);
+    }
+  };
 
   const scrollToOption = (el) => {
     if (!el || !optionsRowRef.current) return;
@@ -73,12 +105,13 @@ function ConfigureContent() {
   }, [currentStep, userSelections[stepsData[currentStep]?.id]]);
 
   useEffect(() => {
-    const lenis = new Lenis({ lerp: 0.1, smoothWheel: true, syncTouch: true });
+    const lenis = new Lenis({ lerp: 0.1, smoothWheel: true, syncTouch: false });
     lenis.on('scroll', ScrollTrigger.update);
-    gsap.ticker.add((time) => lenis.raf(time * 1000));
+    const onTick = (time) => lenis.raf(time * 1000);
+    gsap.ticker.add(onTick);
     return () => {
       lenis.destroy();
-      gsap.ticker.remove((time) => lenis.raf(time * 1000));
+      gsap.ticker.remove(onTick);
     };
   }, []);
 
@@ -603,6 +636,7 @@ function ConfigureContent() {
   return (
     <div className="customize-root">
       <style>{`
+        body:has(.customize-root) { touch-action: pan-x pan-y; }
         .customize-root { font-family: 'Inter', sans-serif; background: #f0f2f5; color: ${product?.textColor || '#1a1a1a'}; overflow-x: hidden; min-height: 100vh; display: flex; flex-direction: column; }
         #configurator { flex: 1; width: 100%; background: ${product?.bgColor || product?.gradient || 'radial-gradient(circle at center, #FFFFFF 0%, #ebedf0 100%)'}; position: relative; overflow: hidden; display: flex; flex-direction: column; z-index: 5; }
         .top-actions { position: fixed; top: 100px; right: 30px; display: flex; align-items: center; gap: 15px; z-index: 999; }
@@ -648,8 +682,8 @@ function ConfigureContent() {
           border-radius: 50%;
         }
         @media (max-width: 768px) {
-          .customize-root { height: 100svh !important; max-height: 100svh !important; overflow: hidden !important; position: fixed !important; width: 100% !important; inset: 0 !important; }
-          #configurator { height: 100svh !important; max-height: 100svh !important; overflow: hidden !important; touch-action: none; }
+          .customize-root { height: 100svh !important; max-height: 100svh !important; overflow: hidden !important; position: fixed !important; width: 100% !important; inset: 0 !important; overscroll-behavior: none; }
+          #configurator { height: 100svh !important; max-height: 100svh !important; overflow: hidden !important; touch-action: pan-x; overscroll-behavior: none; }
           .thumbnails { right: 15px; gap: 10px; }
           .thumb { width: 42px; height: 42px; }
           .top-actions { top: 25px; right: 20px; }
@@ -659,7 +693,7 @@ function ConfigureContent() {
           .side-thumbnails-bar { right: 12px; top: 26%; transform: translateY(-50%); gap: 10px; z-index: 45; pointer-events: auto; }
           .side-thumb-item { width: 40px; height: 40px; padding: 4px; }
           .c-selection-controls { padding: 12px 16px 8px; gap: 10px; }
-          .options-row { gap: 14px; font-size: 14px; padding-right: 80px; }
+          .options-row { gap: 14px; font-size: 14px; }
           .c-summary-footer { padding: 16px 20px; flex-direction: column; align-items: flex-start; gap: 12px; }
           .f-add-cart-btn { align-self: flex-end; margin-top: -30px; }
         }
@@ -673,16 +707,32 @@ function ConfigureContent() {
           font-size: 16px;
           font-weight: 600;
           color: #8A8A8A;
+          width: 100%;
+          max-width: 100%;
           overflow-x: auto;
+          overflow-y: hidden;
           scrollbar-width: none;
-          scroll-behavior: smooth;
+          -ms-overflow-style: none;
           -webkit-overflow-scrolling: touch;
-          padding-right: 60px;
+          touch-action: pan-x !important;
+          overscroll-behavior-x: contain;
+          user-select: none;
+          -webkit-user-select: none;
+          cursor: grab;
+        }
+        .options-row:active {
+          cursor: grabbing;
+        }
+        .options-row::after {
+          content: '';
+          flex: 0 0 calc(100% - 120px);
+          min-height: 1px;
+          pointer-events: none;
         }
         .options-row::-webkit-scrollbar {
           display: none;
         }
-        .opt { cursor: pointer; transition: color 0.3s; white-space: nowrap; color: #94a3b8; }
+        .opt { flex-shrink: 0; cursor: pointer; transition: color 0.3s; white-space: nowrap; color: #94a3b8; }
         .opt.active { color: #008767; font-weight: 700; }
         .nav-buttons-row { position: relative; display: flex; align-items: center; justify-content: center; min-height: 50px; margin-top: 15px; }
         .btn-circular-back { position: absolute; left: 0; width: 35px; height: 35px; border-radius: 50%; background: #1a1a1a; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; border: none; transition: transform 0.3s; }
@@ -797,7 +847,19 @@ function ConfigureContent() {
           {currentStep >= 0 && currentStep < stepsData.length && (
             <div className="c-selection-controls">
               <div className="step-title">{stepsData[currentStep]?.title}</div>
-              <div className="options-row" ref={optionsRowRef}>
+              <div
+                className="options-row"
+                ref={optionsRowRef}
+                data-lenis-prevent="true"
+                data-lenis-prevent-touch="true"
+                onTouchStart={(e) => e.stopPropagation()}
+                onTouchMove={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+                onMouseDown={handleOptionsMouseDown}
+                onMouseMove={handleOptionsMouseMove}
+                onMouseUp={handleOptionsMouseUpOrLeave}
+                onMouseLeave={handleOptionsMouseUpOrLeave}
+              >
                 {getCompatibleOptions(stepsData[currentStep]).map((opt, i) => {
                   const stepKey = stepsData[currentStep]?.id;
                   const selectedVal = userSelections[stepKey];
@@ -818,6 +880,10 @@ function ConfigureContent() {
                         marginRight: '16px'
                       }}
                       onClick={(e) => {
+                        if (optionsDragRef.current.dragged) {
+                          e.preventDefault();
+                          return;
+                        }
                         handleOptClick(opt?.name, opt?.img);
                         scrollToOption(e.currentTarget);
                       }}
