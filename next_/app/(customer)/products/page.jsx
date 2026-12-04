@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useWishlist } from '@/context/WishlistContext';
 import { fetchProducts, fetchProduct } from '../../../lib/api';
 import { useDesignSystem } from '@/context/DesignSystemContext';
-import { getFileUrl, resolveProductImage, getDisplayData, getContrastTextColor, getPageTheme, cleanConfigName } from '@/lib/utils';
+import { getFileUrl, resolveProductImage, getDisplayData, getContrastTextColor, getPageTheme, cleanConfigName, buildSoldModalCombinations, buildConfiguredVariantUrl } from '@/lib/utils';
 import cmsService from '@/services/cms.service';
 
 const Products = () => {
@@ -48,25 +48,6 @@ const Products = () => {
 
         const mapped = rawData.map((p, idx) => {
           const display = getDisplayData(p);
-
-          // Flatten orderItems into individual "sold cards"
-          const soldCards = [];
-          let globalIdx = 1;
-          (p.orderItems || []).forEach(item => {
-            const variant = item.productVariant;
-            for (let i = 0; i < item.quantity; i++) {
-              const vDisplay = getDisplayData(p, variant);
-              soldCards.push({
-                id: globalIdx++,
-                orderId: item.orderId?.toString(),
-                name: cleanConfigName(vDisplay.subtitle || vDisplay.name, p),
-                img: vDisplay.image,
-                soldAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recently',
-                sku: item.sku
-              });
-            }
-          });
-
           const pageTheme = getPageTheme(p, 'products');
 
           const activeBg = previewTheme?.productsBg || pageTheme.bg;
@@ -77,11 +58,13 @@ const Products = () => {
             id: p.id.toString(),
             num: String(idx + 1).padStart(2, '0'),
             title: display.name,
+            name: p.name,
             titleAccent: '',
             subtitle: p.subtitle || 'steel/strap collection',
             tagline: p.tagline || '',
             description: p.description || p.shortDescription || '',
             image: display.image,
+            heroImage: display.image,
             price: display.formattedPrice,
             comparePrice: display.formattedComparePrice,
             isDiscounted: display.isDiscounted,
@@ -96,7 +79,9 @@ const Products = () => {
             gradient: pageTheme.gradient || p.gradient || '',
             mistColor: p.mistColor || '',
             mistRgb: hexToRgb(p.mistColor || activeAccent),
-            combinations: soldCards
+            isSoldConfiguration: Boolean(p.isSoldConfiguration),
+            variants: p.variants || [],
+            orderItems: p.orderItems || [],
           };
         });
         setCollections(mapped);
@@ -146,80 +131,26 @@ const Products = () => {
   };
 
   const openInfoModal = async (col) => {
-    const rawColVariants = col.variants || [];
-    const inStockColVariants = rawColVariants.filter(isVariantInStock);
-    const colVariantPool = inStockColVariants.length > 0 ? inStockColVariants : rawColVariants;
-
-    const initialList = (col.combinations && col.combinations.length > 0) 
-      ? col.combinations.filter(c => c.inStock !== false)
-      : colVariantPool.map(v => {
-          const vDisplay = getDisplayData(col, v);
-          return {
-            id: v.id.toString(),
-            variantId: v.id.toString(),
-            name: vDisplay.subtitle || v.variantAttributes?.map(va => va.attributeValue?.label || va.attributeValue?.value).join(' • ') || v.name || v.sku,
-            img: vDisplay.image || col.heroImage || col.image,
-            price: vDisplay.price,
-            formattedPrice: vDisplay.formattedPrice,
-            isSoldConfiguration: Boolean(v.isSoldConfiguration === true || v.isSoldConfiguration === 1 || v.isSoldConfiguration === 'true'),
-            fakeSoldCount: Number(v.fakeSoldCount) || 0,
-            inStock: isVariantInStock(v),
-          };
-        }).filter(combo => Boolean(combo.isSoldConfiguration === true || combo.isSoldConfiguration === 1 || combo.isSoldConfiguration === 'true' || col.isSoldConfiguration === true));
-
+    const initialList = buildSoldModalCombinations(col, isVariantInStock);
     setActiveModalData({ ...col, combinations: initialList });
 
     try {
       const res = await fetchProduct(col.id);
       const fullProduct = (res && res.data) ? res.data : col;
+      const freshCombined = buildSoldModalCombinations(
+        {
+          ...fullProduct,
+          variants: fullProduct.variants || col.variants || [],
+          orderItems: fullProduct.orderItems || col.orderItems || [],
+        },
+        isVariantInStock
+      );
 
-      // 1. Real Purchased Orders from Customer OrderItems
-      const realOrderCards = [];
-      let globalIdx = 1;
-      (fullProduct.orderItems || col.orderItems || []).forEach(item => {
-        const variant = item.productVariant;
-        const qty = Number(item.quantity || 1);
-        for (let i = 0; i < qty; i++) {
-          const vDisplay = getDisplayData(fullProduct, variant);
-          realOrderCards.push({
-            id: `order-${item.id || globalIdx}-${i}`,
-            variantId: variant?.id?.toString() || '',
-            name: cleanConfigName(vDisplay.subtitle || vDisplay.name || fullProduct.name, fullProduct),
-            img: vDisplay.image || fullProduct.heroImage || fullProduct.image,
-            soldAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recently',
-            isRealOrder: true,
-            sku: item.sku
-          });
-        }
-      });
-
-      // 2. Admin Sold Configurations (variants flagged isSoldConfiguration)
-      const rawVariants = fullProduct.variants || col.variants || [];
-      const adminSoldConfigs = rawVariants
-        .filter(v => Boolean(
-          v.isSoldConfiguration === true || 
-          v.isSoldConfiguration === 1 || 
-          v.isSoldConfiguration === 'true' ||
-          fullProduct.isSoldConfiguration === true
-        ))
-        .map(v => {
-          const vDisplay = getDisplayData(fullProduct, v);
-          return {
-            id: v.id.toString(),
-            variantId: v.id.toString(),
-            name: cleanConfigName(vDisplay.subtitle || v.variantAttributes?.map(va => va.attributeValue?.label || va.attributeValue?.value).join(' • ') || v.name || v.sku, fullProduct),
-            img: vDisplay.image || fullProduct.heroImage || fullProduct.image,
-            price: vDisplay.price,
-            formattedPrice: vDisplay.formattedPrice,
-            isSoldConfiguration: true,
-            fakeSoldCount: Number(v.fakeSoldCount) || 0,
-            inStock: isVariantInStock(v),
-          };
-        });
-
-      const combined = [...realOrderCards, ...adminSoldConfigs];
-
-      setActiveModalData({ ...fullProduct, combinations: combined.length > 0 ? combined : initialList });
+      setActiveModalData((prev) =>
+        prev && String(prev.id) === String(col.id)
+          ? { ...fullProduct, combinations: freshCombined.length > 0 ? freshCombined : initialList }
+          : prev
+      );
     } catch (e) {
       console.warn('Failed to pre-fetch product modal data on products page', e);
     }
@@ -1228,17 +1159,13 @@ const Products = () => {
               </button>
             </div>
 
-            <div style={{ overflowY: 'auto', flex: 1, paddingRight: '8px', textAlign: 'left' }}>
+            <div style={{ overflowY: 'auto', flex: 1, paddingRight: '8px', textAlign: 'left', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch', touchAction: 'pan-y' }} data-lenis-prevent="true" onWheel={(e) => e.stopPropagation()} onTouchMove={(e) => e.stopPropagation()}>
               {activeModalData?.combinations && activeModalData.combinations.length > 0 ? (
                 activeModalData.combinations.map((combo, idx) => (
                   <div key={combo.id || idx} style={{ display: 'flex', alignItems: 'center', gap: '16px', padding: '14px', borderBottom: '1px solid rgba(255,255,255,0.05)', borderRadius: '8px', cursor: 'pointer' }} onClick={() => {
+                    const targetUrl = buildConfiguredVariantUrl(activeModalData.id, combo);
                     closeInfoModal();
-                    const targetVar = combo.variantId || combo.id;
-                    if (targetVar && !targetVar.startsWith('order-')) {
-                      router.push(`/explore?watch=${activeModalData.id}&variant=${targetVar}`);
-                    } else {
-                      router.push(`/explore?watch=${activeModalData.id}`);
-                    }
+                    router.push(targetUrl);
                   }}>
                     <div style={{ width: '74px', height: '74px', background: 'rgba(255,255,255,0.025)', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '3px', flexShrink: 0, border: '1px solid rgba(255,255,255,0.08)', overflow: 'hidden' }}>
                       <img 
@@ -1251,7 +1178,7 @@ const Products = () => {
                         }}
                       />
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1, minWidth: 0 }}>
                       <span style={{ fontSize: '0.92rem', fontWeight: 500, color: '#fff', lineHeight: 1.35 }}>{cleanConfigName(combo.name, activeModalData)}</span>
                       <span style={{ fontSize: '0.75rem', color: '#008767', fontWeight: 600 }}>
                         {combo.isRealOrder 
@@ -1260,6 +1187,7 @@ const Products = () => {
                         }
                       </span>
                     </div>
+                    <span style={{ color: '#888', fontSize: '1.4rem', lineHeight: 1, flexShrink: 0 }}>&#8250;</span>
                   </div>
                 ))
               ) : (

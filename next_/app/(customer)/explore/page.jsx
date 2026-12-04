@@ -14,7 +14,7 @@ import { fetchProducts, fetchProduct, fetchBoxes } from '../../../lib/api';
 import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { useDesignSystem } from '@/context/DesignSystemContext';
-import { getFileUrl, resolveProductImage, getDisplayData, getPageTheme, cleanConfigName } from '@/lib/utils';
+import { getFileUrl, resolveProductImage, getDisplayData, getPageTheme, cleanConfigName, buildConfiguredVariantUrl } from '@/lib/utils';
 import { trackMetaViewContent } from '@/lib/metaPixel';
 import localProductsData from '../../../data/productsData';
 import Footer from '@/components/Footer';
@@ -84,6 +84,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
     const track = strapsTrackRef.current;
     if (!section || !track) return;
 
+    let ctx;
     const timer = setTimeout(() => {
       const getScrollAmount = () => {
         return track.scrollWidth - window.innerWidth + 120;
@@ -92,7 +93,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
       const scrollAmount = getScrollAmount();
       if (scrollAmount <= 0) return;
 
-      const ctx = gsap.context(() => {
+      ctx = gsap.context(() => {
         gsap.to(track, {
           x: () => -getScrollAmount(),
           ease: 'none',
@@ -106,11 +107,12 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           }
         });
       }, section);
-
-      return () => ctx.revert();
     }, 400);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (ctx) ctx.revert();
+    };
   }, [loading, productsData, watchId]);
 
   useEffect(() => {
@@ -378,6 +380,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           const vDisplay = getDisplayData(fullProduct, v);
           return {
             id: v.id.toString(),
+            variantId: v.id.toString(),
             name: cleanConfigName(vDisplay.subtitle || v.variantAttributes?.map(va => va.attributeValue?.label || va.attributeValue?.value).join(' • ') || v.name || v.sku, fullProduct),
             img: vDisplay.image || fullProduct.heroImage || fullProduct.image,
             price: vDisplay.price,
@@ -392,7 +395,11 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           };
         });
 
-      setActiveModalData({ ...fullProduct, combinations: freshSold });
+      setActiveModalData((prev) =>
+        prev && String(prev.id) === String(p.id)
+          ? { ...fullProduct, combinations: freshSold }
+          : prev
+      );
     } catch (e) {
       console.warn('Failed to pre-fetch fresh explore product modal data', e);
     }
@@ -400,38 +407,15 @@ export function DiscoverContent({ isConfiguredMode = false }) {
   const closeInfoModal = () => setActiveModalData(null);
 
   const handleComboClick = (combo) => {
+    closeInfoModal();
+    setSelectedAngleSrc(null);
     if (combo.isProduct) {
-      router.push(`?watch=${combo.id}`);
-      closeInfoModal();
+      router.push(`/explore?watch=${combo.id}`);
       return;
     }
-    const pCombos = product?.combinations || [];
-    const targetIdx = pCombos.findIndex(c => c.id === combo.id || c.variantId === combo.id);
-    if (targetIdx !== -1) {
-      setActiveComboIndex(targetIdx);
-      if (heroSwiperRef.current) {
-        if (heroSwiperRef.current.params?.loop) {
-          heroSwiperRef.current.slideToLoop(targetIdx);
-        } else {
-          heroSwiperRef.current.slideTo(targetIdx);
-        }
-      }
-    }
-    const params = new URLSearchParams(searchParams.toString());
-    if (activeModalData?.id) {
-      params.set('watch', activeModalData.id);
-    }
-    const targetVar = combo.variantId || combo.id;
-    if (targetVar) {
-      params.set('variant', targetVar);
-    }
-    (combo.attributes || []).forEach(attr => {
-      if (attr.name && attr.value) {
-        params.set(attr.name, attr.value);
-      }
-    });
-    router.push(`?${params.toString()}`);
-    closeInfoModal();
+    const targetProductId = activeModalData?.id || product?.id || watchId;
+    const targetUrl = buildConfiguredVariantUrl(targetProductId, combo, '/configured');
+    router.push(targetUrl);
   };
 
   const handleBookNow = () => {
@@ -547,7 +531,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
         }
       }
       setActiveComboIndex(targetIdx);
-      if (heroSwiperRef.current && !heroSwiperRef.current.destroyed) {
+      if (heroSwiperRef.current && !heroSwiperRef.current.destroyed && heroSwiperRef.current.realIndex !== targetIdx) {
         try {
           if (heroSwiperRef.current.params?.loop) {
             heroSwiperRef.current.slideToLoop(targetIdx, 0);
@@ -679,7 +663,8 @@ export function DiscoverContent({ isConfiguredMode = false }) {
   }
 
   const hasConfig = Object.keys(selections).length > 0;
-  if (!hasConfig) {
+  const isConfiguredView = Boolean(isConfiguredMode || hasConfig);
+  if (!isConfiguredView) {
     product.heroBgImage = null;
   }
 
@@ -715,51 +700,50 @@ export function DiscoverContent({ isConfiguredMode = false }) {
       )
     : null;
 
-  // In configured mode, when custom selections exist, or when a variant is selected via URL, activeVariant is the source of truth
-  const currentCombo = (isConfiguredMode || hasConfig || variantIdParam)
-    ? (matchedCombo || (activeVariant ? {
-        id: activeVariant.id?.toString(),
-        variantId: activeVariant.id?.toString(),
-        name: product?.variantName,
-        img: product?.heroImage,
-        price: product?.price,
-        formattedPrice: product?.formattedPrice,
-        attrMap: selections,
-        variant: activeVariant
-      } : (productCombos[initialComboIndex] || productCombos[activeComboIndex] || null)))
-    : ((productCombos.length > 0 && productCombos[activeComboIndex])
+  const isMissingSelectedVariant = Boolean(variantIdParam && activeVariant && !matchedCombo);
+  const showHeroCarousel = !isConfiguredView && !isMissingSelectedVariant && productCombos.length > 1;
+
+  const fallbackCombo = activeVariant ? {
+    id: activeVariant.id?.toString(),
+    variantId: activeVariant.id?.toString(),
+    name: product?.variantName,
+    img: product?.heroImage,
+    price: product?.price,
+    formattedPrice: product?.formattedPrice,
+    attrMap: selections,
+    variant: activeVariant
+  } : null;
+
+  // In carousel mode, activeComboIndex follows user swipes; in configured/single view, activeVariant drives state
+  const currentCombo = showHeroCarousel
+    ? ((productCombos.length > 0 && productCombos[activeComboIndex])
         ? productCombos[activeComboIndex]
-        : (matchedCombo || (activeVariant ? {
-            id: activeVariant.id?.toString(),
-            variantId: activeVariant.id?.toString(),
-            name: product?.variantName,
-            img: product?.heroImage,
-            price: product?.price,
-            formattedPrice: product?.formattedPrice,
-            attrMap: selections,
-            variant: activeVariant
-          } : null)));
+        : (matchedCombo || productCombos[initialComboIndex] || fallbackCombo))
+    : (matchedCombo || fallbackCombo || productCombos[initialComboIndex] || productCombos[activeComboIndex] || null);
 
-  const activeDisplayData = product ? getDisplayData(product, activeVariant || currentCombo?.variant) : null;
+  const resolvedVariant = showHeroCarousel
+    ? (currentCombo?.variant || activeVariant)
+    : (activeVariant || currentCombo?.variant);
 
-  const activeDisplayHeroImg = (isConfiguredMode || hasConfig)
-    ? (product?.heroImage || currentCombo?.img)
-    : (currentCombo?.img || product?.heroImage);
+  const activeDisplayData = product ? getDisplayData(product, resolvedVariant) : null;
 
-  const activeDisplayPrice = (isConfiguredMode || hasConfig)
-    ? (product?.formattedPrice || currentCombo?.formattedPrice || (typeof product?.price === 'number' ? `₹ ${product.price.toLocaleString('en-IN')}` : product?.price) || '₹ 25,000')
-    : (currentCombo?.formattedPrice || product?.formattedPrice || (typeof product?.price === 'number' ? `₹ ${product.price.toLocaleString('en-IN')}` : product?.price) || '₹ 25,000');
+  const activeDisplayHeroImg = showHeroCarousel
+    ? (currentCombo?.img || activeDisplayData?.image || product?.heroImage)
+    : (product?.heroImage || currentCombo?.img);
 
-  const activeDisplaySelections = (isConfiguredMode || hasConfig)
+  const activeDisplayPrice = showHeroCarousel
+    ? (currentCombo?.formattedPrice || activeDisplayData?.formattedPrice || product?.formattedPrice || (typeof product?.price === 'number' ? `₹ ${product.price.toLocaleString('en-IN')}` : product?.price) || '₹ 25,000')
+    : (product?.formattedPrice || currentCombo?.formattedPrice || (typeof product?.price === 'number' ? `₹ ${product.price.toLocaleString('en-IN')}` : product?.price) || '₹ 25,000');
+
+  const activeDisplaySelections = isConfiguredView
     ? (Object.keys(selections).length > 0 ? selections : (currentCombo?.attrMap || {}))
     : ((currentCombo?.attrMap && Object.keys(currentCombo.attrMap).length > 0) ? currentCombo.attrMap : selections);
 
-  const activeDisplayVariantId = (isConfiguredMode || hasConfig)
-    ? (activeVariant?.id?.toString() || currentCombo?.variantId || currentCombo?.id)
-    : (currentCombo?.variantId || currentCombo?.id || activeVariant?.id?.toString());
+  const activeDisplayVariantId = showHeroCarousel
+    ? (currentCombo?.variantId || currentCombo?.id || activeVariant?.id?.toString())
+    : (activeVariant?.id?.toString() || currentCombo?.variantId || currentCombo?.id);
 
   const hasDisplayConfig = Boolean(hasConfig || Object.keys(activeDisplaySelections).length > 0);
-  const showHeroCarousel = !isConfiguredMode && !hasConfig && productCombos.length > 1;
 
   // Normalize image paths for angle key matching safely without throwing on null
   const normalizeKey = (url) => {
@@ -775,12 +759,8 @@ export function DiscoverContent({ isConfiguredMode = false }) {
   };
 
   // Build the 3 angle photos list (strictly scoped to THIS specific variant only)
-  const activeVarObj = (isConfiguredMode || hasConfig)
-    ? (activeVariant || currentCombo?.variant)
-    : (currentCombo?.variant || activeVariant);
-  const basePrimary = (isConfiguredMode || hasConfig)
-    ? (product?.heroImage || currentCombo?.img)
-    : (currentCombo?.img || product?.heroImage);
+  const activeVarObj = resolvedVariant;
+  const basePrimary = activeDisplayHeroImg;
   const seenAngleKeys = new Set();
   const sideList = [];
 
@@ -912,8 +892,12 @@ export function DiscoverContent({ isConfiguredMode = false }) {
     ? (previewTheme?.preConfigureAccentColor || product?.accentColor || '#c4a35a')
     : (previewTheme?.discoverAccentColor || product?.accentColor || '#c4a35a');
 
+  const safeThemeClass = (product?.theme && typeof product.theme === 'string' && !product.theme.trim().startsWith('{'))
+    ? product.theme
+    : 'champagne';
+
   return (
-    <div className={`cfg-page section-${product?.theme || 'champagne'} ${hasConfig ? 'is-configured' : ''}`}>
+    <div className={`cfg-page section-${safeThemeClass} ${isConfiguredView ? 'is-configured' : ''}`}>
       <style>{`
         /* ═══════════ CONFIGURE PAGE ═══════════ */
         .cfg-page {
@@ -931,7 +915,9 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           background: ${product?.gradient || product?.bgColor || '#000000'} !important;
         }
         .cfg-page.is-configured .cfg-details-title,
-        .cfg-page.is-configured .cfg-details-price,
+        .cfg-page.is-configured .cfg-details-price {
+          color: ${product?.heroBgImage ? '#ffffff' : (activeTextColor || product?.textColor || '#ffffff')} !important;
+        }
         .cfg-page.is-configured .cfg-desc-heading,
         .cfg-page.is-configured .cfg-desc-text,
         .cfg-page.is-configured .cfg-heritage-heading,
@@ -1222,7 +1208,8 @@ export function DiscoverContent({ isConfiguredMode = false }) {
 
         .cfg-hero-swiper {
           width: 100%;
-          height: 100%;
+          flex: 1;
+          min-height: 0;
           overflow: visible !important;
           padding: 10px 0;
         }
@@ -1560,7 +1547,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
         /* Mobile adjustment */
         @media (max-width: 768px) {
           .cfg-page-pagination {
-            right: 15px;
+            right: 8px;
             gap: 8px;
           }
           .cfg-pagination-bar {
@@ -1604,8 +1591,8 @@ export function DiscoverContent({ isConfiguredMode = false }) {
             transform: scale(0.78);
           }
           .side-thumbnails-bar {
-            right: 14px;
-            top: 50%;
+            right: 22px;
+            top: 44%;
             transform: translateY(-50%);
             gap: 10px;
             z-index: 45;
@@ -1649,8 +1636,9 @@ export function DiscoverContent({ isConfiguredMode = false }) {
             justify-content: space-between;
           }
           .top-actions {
-            top: 30px;
-            right: 20px;
+            top: calc(var(--header-h, 70px) + 14px);
+            right: 16px;
+            z-index: 1200;
           }
           .cfg-top-right-cta {
             top: calc(var(--header-h, 70px) + 15px);
@@ -2655,7 +2643,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
       </div>
 
       <div className="cfg-content-wrapper">
-        {hasConfig && (
+        {isConfiguredView && (
           <div className="top-actions">
             <button onClick={() => router.push(`/products`)} className="close-btn">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -2699,9 +2687,10 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                   initialSlide={initialComboIndex}
                   speed={550}
                   grabCursor={true}
-                  loop={productCombos.length > 2}
+                  loop={productCombos.length >= 5}
                   onSlideChange={(swiper) => {
                     const newIndex = swiper.realIndex;
+                    if (newIndex < 0 || newIndex >= productCombos.length) return;
                     setActiveComboIndex(newIndex);
                     setIsAdded(false);
                     setSelectedAngleSrc(null);
@@ -2710,8 +2699,10 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                       const targetVarId = targetCombo.variantId || targetCombo.id;
                       if (targetVarId && typeof window !== 'undefined') {
                         const url = new URL(window.location.href);
-                        url.searchParams.set('variant', targetVarId);
-                        window.history.replaceState(null, '', url.toString());
+                        if (url.searchParams.get('variant') !== String(targetVarId)) {
+                          url.searchParams.set('variant', targetVarId);
+                          window.history.replaceState(null, '', url.toString());
+                        }
                       }
                     }
                   }}
@@ -2866,7 +2857,11 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                     </span>
                   )}
                   {activeDisplayData?.isDiscounted && activeDisplayData?.discountPercent > 0 && (
-                    <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                    <span className={`px-2 py-0.5 text-[11px] font-bold rounded-full border ${
+                      product?.heroBgImage || activeTextColor === '#ffffff' || activeTextColor === '#FFF6ED'
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                        : 'bg-amber-500/15 text-amber-700 border-amber-600/30'
+                    }`}>
                       {activeDisplayData.discountPercent}% OFF
                     </span>
                   )}

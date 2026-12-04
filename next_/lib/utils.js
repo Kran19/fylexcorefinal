@@ -357,6 +357,114 @@ export function serializeConfig(params) {
   return searchParams.toString();
 }
 
+export function extractVariantAttributesList(variant) {
+  return (variant?.variantAttributes || [])
+    .map((va) => ({
+      name: (va.attributeValue?.attribute?.name || '').toLowerCase().trim(),
+      value: (va.attributeValue?.label || va.attributeValue?.value || '').trim(),
+    }))
+    .filter((a) => a.name && a.value);
+}
+
+export function buildConfiguredVariantUrl(productId, combo, basePath = '/configured') {
+  const params = new URLSearchParams();
+  if (productId) params.set('watch', String(productId));
+
+  const rawVar = combo?.variantId
+    ? String(combo.variantId)
+    : (typeof combo?.id === 'string' ? combo.id : '');
+
+  if (!rawVar || rawVar.startsWith('order-')) {
+    return `/explore?${params.toString()}`;
+  }
+
+  params.set('variant', rawVar);
+  (combo?.attributes || []).forEach(({ name, value }) => {
+    if (!name || !value) return;
+    const clean = String(name).toLowerCase().trim();
+    let normKey = clean;
+    if (clean.includes('dial')) normKey = 'dial';
+    else if (clean.includes('belt') || clean.includes('strap')) normKey = 'belt';
+    else if (clean.includes('case') || clean.includes('bracelet') || clean.includes('model') || clean.includes('color')) normKey = 'case';
+    params.set(normKey, value);
+    if (clean !== normKey) params.set(clean, value);
+  });
+
+  return `${basePath}?${params.toString()}`;
+}
+
+export function buildSoldModalCombinations(prod, isVariantInStockFn) {
+  if (!prod) return [];
+
+  const checkInStock = typeof isVariantInStockFn === 'function'
+    ? isVariantInStockFn
+    : (v) => {
+        if (!v) return false;
+        if (v.isActive === false || v.isAvailable === false) return false;
+        if (v.status === 'OUT_OF_STOCK' || v.status === 'INACTIVE') return false;
+        const qty = Number(v.qty !== undefined ? v.qty : (v.stock !== undefined ? v.stock : 1));
+        const reserved = Number(v.reservedQuantity || 0);
+        return (qty - reserved) > 0;
+      };
+
+  const realOrderCards = [];
+  let globalIdx = 1;
+  (prod.orderItems || []).forEach((item) => {
+    const variant = item.productVariant;
+    const resolvedVarId = variant?.id?.toString() || item.productVariantId?.toString() || '';
+    const qty = Math.max(1, Number(item.quantity || 1));
+    for (let i = 0; i < qty; i++) {
+      const vDisplay = getDisplayData(prod, variant);
+      realOrderCards.push({
+        id: `order-${item.id || globalIdx++}-${i}`,
+        variantId: resolvedVarId,
+        name: cleanConfigName(vDisplay.subtitle || vDisplay.name || prod.name, prod),
+        img: vDisplay.image || prod.heroImage || prod.image,
+        soldAt: item.createdAt
+          ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+          : 'Recently',
+        isRealOrder: true,
+        sku: item.sku,
+        attributes: extractVariantAttributesList(variant),
+      });
+    }
+  });
+
+  const rawVariants = prod.variants || [];
+  const adminSoldConfigs = rawVariants
+    .filter((v) =>
+      Boolean(
+        v.isSoldConfiguration === true ||
+        v.isSoldConfiguration === 1 ||
+        v.isSoldConfiguration === 'true' ||
+        prod.isSoldConfiguration === true
+      )
+    )
+    .map((v) => {
+      const vDisplay = getDisplayData(prod, v);
+      return {
+        id: v.id.toString(),
+        variantId: v.id.toString(),
+        name: cleanConfigName(
+          vDisplay.subtitle ||
+            v.variantAttributes?.map((va) => va.attributeValue?.label || va.attributeValue?.value).join(' • ') ||
+            v.name ||
+            v.sku,
+          prod
+        ),
+        img: vDisplay.image || prod.heroImage || prod.image,
+        price: vDisplay.price,
+        formattedPrice: vDisplay.formattedPrice,
+        isSoldConfiguration: true,
+        fakeSoldCount: Number(v.fakeSoldCount) || 0,
+        inStock: checkInStock(v),
+        attributes: extractVariantAttributesList(v),
+      };
+    });
+
+  return [...realOrderCards, ...adminSoldConfigs];
+}
+
 /**
  * Calculates optimal text color (#ffffff vs #1a1a1a) based on background color luminance.
  */

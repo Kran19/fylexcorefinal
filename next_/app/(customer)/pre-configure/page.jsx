@@ -10,7 +10,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { fetchProducts, fetchProduct } from '@/lib/api';
 import { useDesignSystem } from '@/context/DesignSystemContext';
-import { getDisplayData, getPageTheme, cleanConfigName } from '@/lib/utils';
+import { getDisplayData, getPageTheme, cleanConfigName, buildSoldModalCombinations, buildConfiguredVariantUrl } from '@/lib/utils';
 
 const PreConfigure = () => {
   const router = useRouter();
@@ -34,80 +34,26 @@ const PreConfigure = () => {
   };
 
   const openInfoModal = async (p) => {
-    const rawPVariants = p.variants || [];
-    const inStockPVariants = rawPVariants.filter(isVariantInStock);
-    const pVariantPool = inStockPVariants.length > 0 ? inStockPVariants : rawPVariants;
-
-    const initialList = (p.combinations && p.combinations.length > 0) 
-      ? p.combinations.filter(c => c.inStock !== false)
-      : pVariantPool.map(v => {
-          const vDisplay = getDisplayData(p, v);
-          return {
-            id: v.id.toString(),
-            variantId: v.id.toString(),
-            name: cleanConfigName(vDisplay.subtitle || v.variantAttributes?.map(va => va.attributeValue?.label || va.attributeValue?.value).join(' • ') || v.name || v.sku, p),
-            img: vDisplay.image || p.heroImage || p.image,
-            price: vDisplay.price,
-            formattedPrice: vDisplay.formattedPrice,
-            isSoldConfiguration: Boolean(v.isSoldConfiguration === true || v.isSoldConfiguration === 1 || v.isSoldConfiguration === 'true'),
-            fakeSoldCount: Number(v.fakeSoldCount) || 0,
-            inStock: isVariantInStock(v),
-          };
-        }).filter(combo => Boolean(combo.isSoldConfiguration === true || combo.isSoldConfiguration === 1 || combo.isSoldConfiguration === 'true' || p.isSoldConfiguration === true));
-
+    const initialList = buildSoldModalCombinations(p, isVariantInStock);
     setActiveModalData({ ...p, combinations: initialList });
 
     try {
       const res = await fetchProduct(p.id);
-      const fullProduct = (res && res.data) ? res.data : p;
+      const fullProduct = res && res.data ? res.data : p;
+      const freshCombined = buildSoldModalCombinations(
+        {
+          ...fullProduct,
+          variants: fullProduct.variants || p.variants || [],
+          orderItems: fullProduct.orderItems || p.orderItems || [],
+        },
+        isVariantInStock
+      );
 
-      // 1. Real Purchased Orders from Customer OrderItems
-      const realOrderCards = [];
-      let globalIdx = 1;
-      (fullProduct.orderItems || p.orderItems || []).forEach(item => {
-        const variant = item.productVariant;
-        const qty = Number(item.quantity || 1);
-        for (let i = 0; i < qty; i++) {
-          const vDisplay = getDisplayData(fullProduct, variant);
-          realOrderCards.push({
-            id: `order-${item.id || globalIdx}-${i}`,
-            variantId: variant?.id?.toString() || '',
-            name: cleanConfigName(vDisplay.subtitle || vDisplay.name || fullProduct.name, fullProduct),
-            img: vDisplay.image || fullProduct.heroImage || fullProduct.image,
-            soldAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recently',
-            isRealOrder: true,
-            sku: item.sku
-          });
-        }
-      });
-
-      // 2. Admin Sold Configurations (variants flagged isSoldConfiguration)
-      const rawVariants = fullProduct.variants || p.variants || [];
-      const adminSoldConfigs = rawVariants
-        .filter(v => Boolean(
-          v.isSoldConfiguration === true || 
-          v.isSoldConfiguration === 1 || 
-          v.isSoldConfiguration === 'true' ||
-          fullProduct.isSoldConfiguration === true
-        ))
-        .map(v => {
-          const vDisplay = getDisplayData(fullProduct, v);
-          return {
-            id: v.id.toString(),
-            variantId: v.id.toString(),
-            name: cleanConfigName(vDisplay.subtitle || v.variantAttributes?.map(va => va.attributeValue?.label || va.attributeValue?.value).join(' • ') || v.name || v.sku, fullProduct),
-            img: vDisplay.image || fullProduct.heroImage || fullProduct.image,
-            price: vDisplay.price,
-            formattedPrice: vDisplay.formattedPrice,
-            isSoldConfiguration: true,
-            fakeSoldCount: Number(v.fakeSoldCount) || 0,
-            inStock: isVariantInStock(v),
-          };
-        });
-
-      const combined = [...realOrderCards, ...adminSoldConfigs];
-
-      setActiveModalData({ ...fullProduct, combinations: combined.length > 0 ? combined : initialList });
+      setActiveModalData((prev) =>
+        prev && String(prev.id) === String(p.id)
+          ? { ...fullProduct, combinations: freshCombined.length > 0 ? freshCombined : initialList }
+          : prev
+      );
     } catch (e) {
       console.warn('Failed to pre-fetch product modal data', e);
     }
@@ -137,27 +83,10 @@ const PreConfigure = () => {
           const display = getDisplayData(p);
           const pageTheme = getPageTheme(p, 'preConfigure');
 
-          // Flatten orderItems into individual "sold cards"
-          const soldCards = [];
-          let globalIdx = 1;
-          (p.orderItems || []).forEach(item => {
-            const variant = item.productVariant;
-            for (let i = 0; i < item.quantity; i++) {
-              const vDisplay = getDisplayData(p, variant);
-              soldCards.push({
-                id: globalIdx++,
-                orderId: item.orderId?.toString(),
-                name: cleanConfigName(vDisplay.subtitle || vDisplay.name, p),
-                img: vDisplay.image,
-                soldAt: item.createdAt ? new Date(item.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Recently',
-                sku: item.sku
-              });
-            }
-          });
-
           return {
             id: p.id.toString(),
             title: p.name,
+            name: p.name,
             price: display.formattedPrice,
             formattedComparePrice: display.formattedComparePrice,
             isDiscounted: display.isDiscounted,
@@ -169,7 +98,9 @@ const PreConfigure = () => {
             bgColor: pageTheme.bg,
             shortDescription: p.shortDescription || p.description || '',
             category: p.mainCategory?.name || 'Uncategorized',
-            combinations: soldCards
+            isSoldConfiguration: Boolean(p.isSoldConfiguration),
+            variants: p.variants || [],
+            orderItems: p.orderItems || [],
           };
         });
         setProducts(mapped);
@@ -703,15 +634,15 @@ const PreConfigure = () => {
         .info-modal-title { font-size: 1.25rem; font-weight: 500; letter-spacing: 0.05em; color: #fff; margin: 0; font-family: 'Avenir', sans-serif; }
         .info-modal-close { background: none; border: none; color: #888; font-size: 1.2rem; cursor: pointer; transition: color 0.3s; }
         .info-modal-close:hover { color: #fff; }
-        .info-modal-content { overflow-y: auto; flex: 1; padding-right: 8px; text-align: left; }
+        .info-modal-content { overflow-y: auto; flex: 1; padding-right: 8px; text-align: left; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
         .info-modal-content::-webkit-scrollbar { width: 4px; }
         .info-modal-content::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 2px; }
         
         .info-combo-item { display: flex; align-items: center; gap: 16px; padding: 14px; border-bottom: 1px solid rgba(255,255,255,0.05); transition: background 0.3s; border-radius: 8px; }
-        .info-combo-item:hover { background: rgba(255,255,255,0.02); }
+        .info-combo-item:hover { background: rgba(255,255,255,0.04); }
         .info-combo-img-wrap { width: 74px; height: 74px; background: rgba(255,255,255,0.025); border-radius: 10px; display: flex; align-items: center; justify-content: center; padding: 3px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.08); overflow: hidden; }
         .info-combo-img-wrap img { width: 100%; height: 100%; max-width: 100%; max-height: 100%; object-fit: contain; transform: scale(1.15); transition: transform 0.3s ease; }
-        .info-combo-details { display: flex; flex-direction: column; gap: 5px; }
+        .info-combo-details { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
         .info-combo-name { font-size: 0.92rem; font-weight: 500; color: #fff; line-height: 1.35; }
         .info-combo-status { font-size: 0.75rem; color: #008767; font-weight: 600; }
       `}</style>
@@ -738,14 +669,15 @@ const PreConfigure = () => {
             </nav>
             <div className="swiper-container-main">
               <Swiper
+                key={activeCategory}
                 onSwiper={setSwiperInstance}
                 onSlideChange={(s) => setActiveIndex(s.realIndex)}
                 modules={[Pagination]}
                 spaceBetween={0}
                 slidesPerView={1}
-                allowTouchMove={expandedIds.size === 0}
+                allowTouchMove={expandedIds.size === 0 && !activeModalData}
                 pagination={{ clickable: true }}
-                loop={true}
+                loop={filteredList.length > 1}
                 className="mySwiper h-full w-full"
               >
             {products
@@ -861,18 +793,19 @@ const PreConfigure = () => {
               <button className="info-modal-close" onClick={closeInfoModal}>✕</button>
             </div>
             
-            <div className="info-modal-content">
+            <div className="info-modal-content" data-lenis-prevent="true" onWheel={(e) => e.stopPropagation()} onTouchMove={(e) => e.stopPropagation()}>
               {activeModalData?.combinations && activeModalData.combinations.length > 0 ? (
                 activeModalData.combinations.map((combo, idx) => (
-                  <div key={combo.id || idx} className="info-combo-item" style={{ cursor: 'pointer' }} onClick={() => {
-                    closeInfoModal();
-                    const targetVar = combo.variantId || combo.id;
-                    if (targetVar && !targetVar.startsWith('order-')) {
-                      router.push(`/explore?watch=${activeModalData.id}&variant=${targetVar}`);
-                    } else {
-                      router.push(`/explore?watch=${activeModalData.id}`);
-                    }
-                  }}>
+                  <div
+                    key={combo.id || idx}
+                    className="info-combo-item"
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      const targetUrl = buildConfiguredVariantUrl(activeModalData.id, combo);
+                      closeInfoModal();
+                      router.push(targetUrl);
+                    }}
+                  >
                     <div className="info-combo-img-wrap">
                       <img 
                         src={combo.img || activeModalData.heroImage || activeModalData.image || '/assets/fylex-watch-v2/premium.png'} 
@@ -892,6 +825,7 @@ const PreConfigure = () => {
                         }
                       </span>
                     </div>
+                    <span style={{ color: '#888', fontSize: '1.4rem', lineHeight: 1, flexShrink: 0 }}>&#8250;</span>
                   </div>
                 ))
               ) : (
