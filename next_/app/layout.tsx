@@ -16,9 +16,9 @@ export const metadata: Metadata = {
   title: "FYLEX Premium Watches",
   description: "Built On Experience, Designed Around Choice.",
   icons: {
-    icon: "/fylex_logo_name.png",
-    shortcut: "/fylex_logo_name.png",
-    apple: "/fylex_logo_name.png",
+    icon: "/fylex_logo.png",
+    shortcut: "/fylex_logo.png",
+    apple: "/fylex_logo.png",
   },
 };
 
@@ -33,9 +33,9 @@ export default function RootLayout({
       className={`${inter.variable} h-full antialiased`}
     >
       <head>
-        <link rel="icon" type="image/png" href="/fylex_logo_name.png" />
-        <link rel="shortcut icon" href="/fylex_logo_name.png" />
-        <link rel="apple-touch-icon" href="/fylex_logo_name.png" />
+        <link rel="icon" type="image/png" href="/fylex_logo.png" />
+        <link rel="shortcut icon" href="/fylex_logo.png" />
+        <link rel="apple-touch-icon" href="/fylex_logo.png" />
         <link rel="preconnect" href="https://fonts.cdnfonts.com" crossOrigin="anonymous" />
         {/* Non-blocking display font stylesheets (Monument Extended & Futura PT) */}
         <Script
@@ -68,6 +68,8 @@ export default function RootLayout({
               n.callMethod.apply(n,arguments):n.queue.push(arguments)};
               if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
               n.queue=[];}(window);
+              // Disable automatic click/metadata event detection (cs_est) so only explicit ecommerce events fire
+              fbq('set', 'autoConfig', false, '1035472045697724');
               fbq('init', '1035472045697724');
               fbq('track', 'PageView');
             `,
