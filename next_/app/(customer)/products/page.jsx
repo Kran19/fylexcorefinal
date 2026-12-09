@@ -1029,7 +1029,7 @@ const Products = () => {
             background: `radial-gradient(circle at 75% 35%, rgba(${col.mistRgb}, 0.35) 0%, transparent 80%)`
           };
 
-          const autoTextColor = getContrastTextColor(col.bgColor, col.textColor);
+          const autoTextColor = previewTheme?.productsTextColor || '#ffffff';
 
           return (
             <section key={col.id} className="p-section" style={sectionStyle}>

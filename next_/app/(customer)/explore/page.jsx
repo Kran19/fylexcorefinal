@@ -14,7 +14,7 @@ import { fetchProducts, fetchProduct, fetchBoxes } from '../../../lib/api';
 import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { useDesignSystem } from '@/context/DesignSystemContext';
-import { getFileUrl, resolveProductImage, getDisplayData, getPageTheme, cleanConfigName, buildConfiguredVariantUrl } from '@/lib/utils';
+import { getFileUrl, resolveProductImage, getDisplayData, getPageTheme, cleanConfigName, buildConfiguredVariantUrl, getContrastTextColor } from '@/lib/utils';
 import { trackMetaViewContent } from '@/lib/metaPixel';
 import localProductsData from '../../../data/productsData';
 import Footer from '@/components/Footer';
@@ -137,8 +137,9 @@ export function DiscoverContent({ isConfiguredMode = false }) {
             };
           });
           const hexToRgb = (hex) => {
-            if (!hex) return '196, 163, 90';
-            const cleanHex = hex.replace('#', '');
+            if (!hex || typeof hex !== 'string' || !hex.trim().startsWith('#')) return '196, 163, 90';
+            const cleanHex = hex.trim().replace('#', '');
+            if (cleanHex.length !== 6) return '196, 163, 90';
             const r = parseInt(cleanHex.substring(0, 2), 16);
             const g = parseInt(cleanHex.substring(2, 4), 16);
             const b = parseInt(cleanHex.substring(4, 6), 16);
@@ -596,9 +597,12 @@ export function DiscoverContent({ isConfiguredMode = false }) {
   const hasSelections = Object.keys(selections).length > 0;
   let matchingVariant = null;
 
-  if (hasSelections || variantIdParam) {
+  if (variantIdParam) {
+    matchingVariant = (product.variants || []).find(v => v.id?.toString() === variantIdParam?.toString()) || null;
+  }
+
+  if (!matchingVariant && hasSelections) {
     matchingVariant = (product.variants || []).find(v => {
-      if (variantIdParam && v.id?.toString() === variantIdParam?.toString()) return true;
       const vAttrs = v.variantAttributes || [];
       if (vAttrs.length === 0) return false;
 
@@ -608,7 +612,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
       });
     });
 
-    if (!matchingVariant && hasSelections && (product.variants || []).length > 0) {
+    if (!matchingVariant && (product.variants || []).length > 0) {
       let bestScore = -1;
       (product.variants || []).forEach(v => {
         const vAttrs = v.variantAttributes || [];
@@ -883,11 +887,29 @@ export function DiscoverContent({ isConfiguredMode = false }) {
 
   const activeBgColor = isConfiguredMode
     ? (previewTheme?.preConfigureBg || product?.bgColor || '#ffffff')
-    : (previewTheme?.discoverBg || product?.bgColor || '#ffffff');
+    : (previewTheme?.discoverBg || product?.gradient || product?.bgColor || '#ffffff');
 
-  const activeTextColor = isConfiguredMode
-    ? (previewTheme?.preConfigureTextColor || product?.textColor || '#111111')
-    : (previewTheme?.discoverTextColor || product?.textColor || '#111111');
+  const rawTextOverride = isConfiguredMode
+    ? (previewTheme?.preConfigureTextColor || (previewTheme?.preConfigureBg ? null : product?.textColor))
+    : (previewTheme?.discoverTextColor || (previewTheme?.discoverBg ? null : product?.textColor));
+
+  const surfaceContrast = (activeBgColor && !String(activeBgColor).trim().startsWith('var('))
+    ? getContrastTextColor(activeBgColor)
+    : '#FFF6ED';
+
+  const activeTextColor = (rawTextOverride && rawTextOverride !== 'var(--ds-text-primary)')
+    ? rawTextOverride
+    : surfaceContrast;
+
+  const isLightPageBg = (activeBgColor && !String(activeBgColor).trim().startsWith('var('))
+    ? getContrastTextColor(activeBgColor) === '#1a1a1a'
+    : false;
+  const heroHasDarkBg = Boolean(product?.heroBgImage);
+  const heroResolvedTextColor = heroHasDarkBg ? '#ffffff' : activeTextColor;
+  const heroPillHex = (heroResolvedTextColor && /^#[0-9a-fA-F]{6}$/.test(heroResolvedTextColor.trim()))
+    ? heroResolvedTextColor.trim()
+    : (isLightPageBg ? '#1a1a1a' : '#ffffff');
+  const activeDisplaySubtitle = activeDisplayData?.subtitle || currentCombo?.name || product?.variantName || product?.subtitle || 'Crafted with passion';
 
   const activeAccentColor = isConfiguredMode
     ? (previewTheme?.preConfigureAccentColor || product?.accentColor || '#c4a35a')
@@ -900,7 +922,6 @@ export function DiscoverContent({ isConfiguredMode = false }) {
   return (
     <div className={`cfg-page section-${safeThemeClass} ${isConfiguredView ? 'is-configured' : ''}`}>
       <style>{`
-        /* ═══════════ CONFIGURE PAGE ═══════════ */
         .cfg-page {
           font-family: 'Inter', sans-serif;
           color: ${activeTextColor};
@@ -908,27 +929,29 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           overflow-x: hidden;
         }
         .cfg-page.is-configured {
-          background: ${product?.gradient || product?.bgColor || '#000000'};
-          color: ${activeTextColor || '#ffffff'};
+          background: ${activeBgColor};
+          color: ${activeTextColor};
         }
         .cfg-page.is-configured .cfg-heritage-section,
         .cfg-page.is-configured .cfg-desc-section {
-          background: ${product?.gradient || product?.bgColor || '#000000'} !important;
+          background: ${activeBgColor} !important;
         }
         .cfg-page.is-configured .cfg-details-title,
         .cfg-page.is-configured .cfg-details-price {
-          color: ${product?.heroBgImage ? '#ffffff' : (activeTextColor || product?.textColor || '#ffffff')} !important;
+          color: ${heroResolvedTextColor} !important;
         }
         .cfg-page.is-configured .cfg-desc-heading,
         .cfg-page.is-configured .cfg-desc-text,
         .cfg-page.is-configured .cfg-heritage-heading,
         .cfg-page.is-configured .cfg-heritage-text {
-          color: ${activeTextColor || product?.textColor || '#ffffff'} !important;
+          color: ${activeTextColor} !important;
         }
-        .cfg-page.is-configured .cfg-details-specs,
+        .cfg-page.is-configured .cfg-details-specs {
+          color: ${heroResolvedTextColor} !important;
+          opacity: 0.75;
+        }
         .cfg-page.is-configured .cfg-heritage-eyebrow {
-          color: ${product?.textColor || '#ffffff'} !important;
-          opacity: 0.7;
+          color: ${isLightPageBg ? '#555555' : '#aaaaaa'} !important;
         }
 
         /* ── Specs section always has a white background ── */
@@ -1001,12 +1024,12 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           font-family: 'Avenir', 'Neue Haas Grotesk Display Pro', 'Inter', sans-serif;
           font-size: 1.8rem;
           margin-bottom: 20px;
-          color: ${product?.textColor || '#111111'};
+          color: #111111;
         }
         .cfg-choice-desc {
           font-size: 0.95rem;
           line-height: 1.7;
-          color: ${product?.textColor || '#111111'};
+          color: #444444;
           max-width: 280px;
           margin: 0 auto;
         }
@@ -2655,7 +2678,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           </div>
         )}
 
-        <section id="hero" className={`cfg-hero ${product.heroBgImage ? 'has-bg-image' : ''}`} ref={heroRef} style={!product.heroBgImage ? { background: product.bgColor || 'radial-gradient(circle at center, #ffffff 0%, #e8edf3 100%)' } : {}}>
+        <section id="hero" className={`cfg-hero ${product.heroBgImage ? 'has-bg-image' : ''}`} ref={heroRef} style={!product.heroBgImage ? { background: activeBgColor || 'radial-gradient(circle at center, #ffffff 0%, #e8edf3 100%)' } : {}}>
           {product.heroBgImage ? (
             <>
               <div
@@ -2834,15 +2857,13 @@ export function DiscoverContent({ isConfiguredMode = false }) {
           {/* Bottom Left Details */}
           <div className="cfg-details-box" style={{ zIndex: 10 }}>
             <div className="cfg-details-left">
-              <h1 className="cfg-details-title" style={product?.heroBgImage ? { color: '#ffffff' } : { color: product?.textColor || '#111111' }}>{product?.title || ''}</h1>
+              <h1 className="cfg-details-title" style={{ color: heroResolvedTextColor }}>{product?.title || ''}</h1>
 
               {hasDisplayConfig && (
                 <div style={{ marginBottom: '20px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   {Object.entries(activeDisplaySelections).map(([key, val]) => {
-                    const tc = product?.textColor || '#111111';
-                    const isLight = !product?.heroBgImage;
                     return (
-                      <span key={key} style={{ fontSize: '0.8rem', padding: '6px 12px', background: isLight ? `${tc}12` : 'rgba(255,255,255,0.1)', borderRadius: '20px', color: isLight ? tc : '#ffffff', border: isLight ? `1px solid ${tc}22` : '1px solid rgba(255,255,255,0.2)', textTransform: 'capitalize', fontWeight: '500' }}>
+                      <span key={key} style={{ fontSize: '0.8rem', padding: '6px 12px', background: heroHasDarkBg ? 'rgba(255,255,255,0.1)' : `${heroPillHex}14`, borderRadius: '20px', color: heroResolvedTextColor, border: heroHasDarkBg ? '1px solid rgba(255,255,255,0.2)' : `1px solid ${heroPillHex}26`, textTransform: 'capitalize', fontWeight: '500' }}>
                         <span style={{opacity: 0.6, marginRight: '4px'}}>{key}:</span> {val}
                       </span>
                     );
@@ -2850,7 +2871,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                 </div>
               )}
               <div className="cfg-price-add-row">
-                <div className="cfg-details-price flex items-baseline gap-2.5" style={product?.heroBgImage ? { color: '#ffffff' } : { color: activeTextColor || product?.textColor || '#111111' }}>
+                <div className="cfg-details-price flex items-baseline gap-2.5" style={{ color: heroResolvedTextColor }}>
                   <span>{activeDisplayPrice}</span>
                   {activeDisplayData?.isDiscounted && activeDisplayData?.formattedComparePrice && (
                     <span className="line-through text-sm opacity-60 font-normal">
@@ -2859,7 +2880,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                   )}
                   {activeDisplayData?.isDiscounted && activeDisplayData?.discountPercent > 0 && (
                     <span className={`px-2 py-0.5 text-[11px] font-bold rounded-full border ${
-                      product?.heroBgImage || activeTextColor === '#ffffff' || activeTextColor === '#FFF6ED'
+                      heroHasDarkBg || !isLightPageBg
                         ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                         : 'bg-amber-500/15 text-amber-700 border-amber-600/30'
                     }`}>
@@ -2897,7 +2918,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                     </Link>
                   )}
                   {hasDisplayConfig && (
-                    <div className="cfg-details-right" style={{ color: product?.heroBgImage ? '#ffffff' : (product?.textColor || '#1a1a1a') }}>
+                    <div className="cfg-details-right" style={{ color: heroResolvedTextColor }}>
                       <div
                         className={`cfg-fav-inline ${isInWishlist(activeDisplayVariantId) ? 'active' : ''}`}
                         onClick={() => toggleWishlist({ ...product, variantId: activeDisplayVariantId, id: product.id })}
@@ -2943,15 +2964,15 @@ export function DiscoverContent({ isConfiguredMode = false }) {
         {/* ── SECONDARY SECTION ("your timepiece") ── */}
         {product?.longDesc ? (
           <section id="description" className="cfg-desc-section" style={{
-            background: product?.heroBgImage ? 'rgba(0,0,0,0.85)' : (product?.bgColor || '#ffffff'),
-            color: product?.textColor || '#111111'
+            background: activeBgColor || '#ffffff',
+            color: activeTextColor || '#111111'
           }}>
                   <div className="cfg-mist-layer" style={{
-                    background: `radial-gradient(circle at 70% 40%, ${product?.accentColor || '#c4a35a'}22 0%, transparent 70%)`
+                    background: `radial-gradient(circle at 70% 40%, ${activeAccentColor || '#c4a35a'}22 0%, transparent 70%)`
                   }}></div>
                   <div className="cfg-desc-content" style={{ position: 'relative', zIndex: 2 }}>
-                    <span className="cfg-heritage-eyebrow" style={{ color: product?.heroBgImage ? '#aaaaaa' : '#666666' }}>your timepiece.</span>
-                    <h2 className="cfg-desc-heading" style={{ color: product?.heroBgImage ? '#ffffff' : (product?.textColor || '#111111') }}>{product?.variantName || product?.subtitle || 'Crafted with passion'}</h2>
+                    <span className="cfg-heritage-eyebrow" style={{ color: isLightPageBg ? '#666666' : '#aaaaaa' }}>your timepiece.</span>
+                    <h2 className="cfg-desc-heading" style={{ color: activeTextColor || '#111111' }}>{activeDisplaySubtitle}</h2>
                     {product.longDesc.startsWith('<') ? (
                       <div className="cfg-desc-text" dangerouslySetInnerHTML={{ __html: product.longDesc }} />
                     ) : (
@@ -2974,15 +2995,16 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                 </section>
               ) : (
                 <section id="description" className="cfg-desc-section" style={{
-                  background: '#000000'
+                  background: activeBgColor || '#000000',
+                  color: activeTextColor || '#ffffff'
                 }}>
                   <div className="cfg-mist-layer" style={{
                     background: `radial-gradient(circle at 70% 40%, rgba(255, 255, 255, 0.08) 0%, transparent 70%)`
                   }}></div>
                   <div className="cfg-desc-content" style={{ position: 'relative', zIndex: 2 }}>
-                    <span className="cfg-heritage-eyebrow" style={{ color: '#aaaaaa', display: 'block', marginBottom: '15px' }}>your timepiece.</span>
-                    <h2 className="cfg-desc-heading" style={{ color: '#ffffff' }}>A final combination ready to be worn.</h2>
-                    <p className="cfg-desc-text" style={{ color: '#aaaaaa' }}>
+                    <span className="cfg-heritage-eyebrow" style={{ color: isLightPageBg ? '#666666' : '#aaaaaa', display: 'block', marginBottom: '15px' }}>your timepiece.</span>
+                    <h2 className="cfg-desc-heading" style={{ color: activeTextColor || '#ffffff' }}>A final combination ready to be worn.</h2>
+                    <p className="cfg-desc-text" style={{ color: isLightPageBg ? '#444444' : '#aaaaaa' }}>
                       Every Watch Begins With A Choice. Assembled By Us, Your Combination Ready To Be Worn.
                     </p>
                   </div>

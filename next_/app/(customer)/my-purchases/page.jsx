@@ -1,27 +1,50 @@
 "use client";
-import React from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useOrder } from '@/context/OrderContext';
+import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import { downloadInvoice } from '@/services/order.service';
-import { getFileUrl } from '@/lib/utils';
+import { getFileUrl, buildConfiguredVariantUrl } from '@/lib/utils';
+import CommunityReviewModal from '@/components/CommunityReviewModal';
 
 export default function MyPurchases() {
   const { orders } = useOrder();
+  const { user } = useAuth();
+  const toast = useToast();
   const router = useRouter();
+  const [reviewTarget, setReviewTarget] = useState(null);
+  const [submittedKeys, setSubmittedKeys] = useState(() => new Set());
+  const [reviewBanner, setReviewBanner] = useState('');
 
-  // Helper to build redirect URL to explore page
+  // Helper to build redirect URL to configured/explore watch page
   const buildRedirectUrl = (item) => {
     const productId = item.productId || item.product?.id || item.product_id;
     if (!productId) return '/explore';
-    
-    let url = `/explore?watch=${productId}`;
+
     const variant = item.productVariant || item.variant;
-    
-    if (variant && variant.id) {
-      url += `&variant=${variant.id}`;
+    const resolvedVariantId = variant?.id || item.variantId;
+    if (resolvedVariantId) {
+      const attrs = (variant?.variantAttributes || [])
+        .map((va) => ({
+          name: va.attributeValue?.attribute?.name,
+          value: va.attributeValue?.label || va.attributeValue?.value,
+        }))
+        .filter((a) => a.name && a.value);
+
+      return buildConfiguredVariantUrl(
+        productId,
+        {
+          id: resolvedVariantId,
+          variantId: resolvedVariantId,
+          attributes: attrs,
+        },
+        '/configured'
+      );
     }
-    return url;
+
+    return `/explore?watch=${productId}`;
   };
 
   // Helper to build variant name from attributes
@@ -167,6 +190,35 @@ export default function MyPurchases() {
         .btn-support:hover {
           background: #e0e0e0;
         }
+        .btn-review-cta {
+          background: rgba(251, 191, 36, 0.14);
+          color: #fcd34d;
+          border: 1px solid rgba(251, 191, 36, 0.45);
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+        }
+        .btn-review-cta:hover {
+          background: rgba(251, 191, 36, 0.24);
+          border-color: rgba(251, 191, 36, 0.75);
+        }
+        .collection-review-banner {
+          max-width: 560px;
+          margin: 16px auto 0;
+          padding: 10px 16px;
+          border-radius: 999px;
+          background: rgba(16, 185, 129, 0.14);
+          border: 1px solid rgba(16, 185, 129, 0.35);
+          color: #6ee7b7;
+          font-size: 0.82rem;
+          font-weight: 500;
+          display: inline-flex;
+          align-items: center;
+          gap: 10px;
+          flex-wrap: wrap;
+          justify-content: center;
+        }
 
         .purchase-date {
           font-size: 0.8rem;
@@ -288,6 +340,14 @@ export default function MyPurchases() {
         <div className="purchases-header">
           <h1>Your Collection</h1>
           <p>Chronicles of your journey with Fylex.</p>
+          {reviewBanner && (
+            <div className="collection-review-banner">
+              <span>{reviewBanner}</span>
+              <Link href="/#gallery" style={{ color: '#ffffff', fontWeight: 700, textDecoration: 'underline', fontSize: '0.78rem' }}>
+                View on Home →
+              </Link>
+            </div>
+          )}
         </div>
 
         {allPurchasedUnits.length === 0 ? (
@@ -305,9 +365,9 @@ export default function MyPurchases() {
               >
                 <div className="purchase-img-wrap">
                   <img
-                    src={getFileUrl(unit.image || unit.heroImage || unit.productVariant?.variantImages?.[0]?.media?.filePath) || '/Rim.webp'}
+                    src={getFileUrl(unit.image || unit.heroImage || unit.productVariant?.variantImages?.[0]?.media?.filePath || unit.productVariant?.variantImages?.[0]?.media?.fileName) || '/assets/fylex-watch-v2/premium.png'}
                     alt={unit.title}
-                    onError={(e) => { e.currentTarget.src = '/Rim.webp'; }}
+                    onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = '/assets/fylex-watch-v2/premium.png'; }}
                   />
                 </div>
                 <div className="purchase-info">
@@ -320,6 +380,32 @@ export default function MyPurchases() {
                   {unit.variantDisplay && <span className="v-accent">{unit.variantDisplay}</span>}
 
                   <div className="btn-support-container" style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '15px' }}>
+                    <button
+                      type="button"
+                      className="btn-support btn-review-cta"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const unitKey = `${unit.orderId}-${unit.id}-${idx}`;
+                        const pid =
+                          unit.productId ||
+                          unit.product?.id ||
+                          unit.product_id ||
+                          unit.productVariant?.productId ||
+                          unit.variant?.productId ||
+                          null;
+                        setReviewTarget({
+                          unitKey,
+                          productId: pid,
+                          productName: unit.title || '',
+                          defaultVariantLabel: [unit.title, unit.variantDisplay].filter(Boolean).join(' • '),
+                        });
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor" aria-hidden="true">
+                        <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+                      </svg>
+                      <span>{submittedKeys.has(`${unit.orderId}-${unit.id}-${idx}`) ? 'Reviewed ✓ (Add Another)' : 'Give Review'}</span>
+                    </button>
                     <button 
                       className="btn-support" 
                       onClick={(e) => {
@@ -383,6 +469,28 @@ export default function MyPurchases() {
           </div>
         )}
       </div>
+
+      <CommunityReviewModal
+        isOpen={Boolean(reviewTarget)}
+        onClose={() => setReviewTarget(null)}
+        productId={reviewTarget?.productId}
+        productName={reviewTarget?.productName}
+        defaultAuthorName={user?.name || ''}
+        defaultVariantLabel={reviewTarget?.defaultVariantLabel || ''}
+        onSubmitted={() => {
+          if (reviewTarget?.unitKey) {
+            setSubmittedKeys((prev) => {
+              const next = new Set(prev);
+              next.add(reviewTarget.unitKey);
+              return next;
+            });
+          }
+          const label = reviewTarget?.productName || 'your watch';
+          const msg = `Thank you! Your review for ${label} is now live in The FYLEX World.`;
+          setReviewBanner(msg);
+          toast?.success?.('Review submitted! Now live on Home screen.');
+        }}
+      />
     </div>
   );
 }

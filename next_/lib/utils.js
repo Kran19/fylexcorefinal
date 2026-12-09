@@ -38,8 +38,7 @@ export function getFileUrl(path) {
   // 2. Relative frontend static assets (/assets/, /watch/, known public filenames)
   const isFrontendStatic = cleanPath.startsWith('/assets/') || cleanPath.startsWith('assets/') ||
     cleanPath.startsWith('/watch/') || cleanPath.startsWith('watch/') ||
-    cleanPath.match(/^\/?(fylex_logo|fylex_logo_name|logo|fylex|Rim|Watch_1|dial1|rim1|footer_logo|auth-hero|login-models|registration-welcome|Origin)\.(png|webp|jpg|jpeg|svg)$/i) ||
-    cleanPath.match(/^(36mm|40mm|Chocolate-dial|Diamond-paved|Diamondpavedial|Flutted|Olive-green-dial|brilliant-diamond-set|chocolate|everose-gold|goldwatch|left-side|metorite|metoritedial|olive-green|only-dial|premium|right-side|white-gold)\.png$/i);
+    cleanPath.match(/^\/?(fylex_logo|fylex_logo_name|logo|fylex|Rim|Watch_1|dial1|rim1|footer_logo|auth-hero|login-models|registration-welcome|Origin)\.(png|webp|jpg|jpeg|svg)$/i);
 
   if (isFrontendStatic && !cleanPath.includes('uploads/')) {
     const assetPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
@@ -370,9 +369,9 @@ export function buildConfiguredVariantUrl(productId, combo, basePath = '/configu
   const params = new URLSearchParams();
   if (productId) params.set('watch', String(productId));
 
-  const rawVar = combo?.variantId
+  const rawVar = (combo?.variantId !== undefined && combo?.variantId !== null && combo?.variantId !== '')
     ? String(combo.variantId)
-    : (typeof combo?.id === 'string' ? combo.id : '');
+    : ((combo?.id !== undefined && combo?.id !== null && combo?.id !== '') ? String(combo.id) : '');
 
   if (!rawVar || rawVar.startsWith('order-')) {
     return `/explore?${params.toString()}`;
@@ -470,7 +469,19 @@ export function buildSoldModalCombinations(prod, isVariantInStockFn) {
  */
 export function getContrastTextColor(bgColor, fallbackTextColor = null) {
   if (!bgColor || typeof bgColor !== 'string') return fallbackTextColor || '#ffffff';
-  let hex = bgColor.replace('#', '').trim();
+  const trimmed = bgColor.trim();
+  let hexSource = trimmed;
+  if (trimmed.includes('gradient')) {
+    const hexMatch = trimmed.match(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/);
+    if (hexMatch) hexSource = hexMatch[0];
+  }
+  if (/rgba?\(/i.test(hexSource)) {
+    const nums = hexSource.match(/[\d.]+/g);
+    if (nums && nums.length >= 3) {
+      hexSource = nums.slice(0, 3).map((n) => Math.min(255, Math.max(0, Math.round(Number(n)))).toString(16).padStart(2, '0')).join('');
+    }
+  }
+  let hex = hexSource.replace('#', '').trim();
   if (hex.length === 3) {
     hex = hex.split('').map(c => c + c).join('');
   }
@@ -516,19 +527,25 @@ export function getPageTheme(product, pageName = 'discover', overrides = null) {
   const customAccent = (overrides && overrides[`${prefix}AccentColor`]) || pageThemeData.accentColor || legacyThemeConfig[`${prefix}AccentColor`] || product[`${prefix}AccentColor`];
   const customGradient = (overrides && overrides[`${prefix}Gradient`]) || pageThemeData.gradient || legacyThemeConfig[`${prefix}Gradient`] || product[`${prefix}Gradient`];
 
+  const gradient = customGradient || (pageName === 'discover' ? product.gradient : null);
   const bg = customBg || product.bgColor || 'var(--ds-bg-primary)';
   
   let textColor = customText;
   if (!textColor) {
     if (customBg) {
       textColor = getContrastTextColor(customBg);
+    } else if (product.textColor) {
+      textColor = product.textColor;
+    } else if (bg && !bg.trim().startsWith('var(')) {
+      textColor = getContrastTextColor(bg);
+    } else if (gradient && !gradient.trim().startsWith('var(')) {
+      textColor = getContrastTextColor(gradient);
     } else {
-      textColor = product.textColor || 'var(--ds-text-primary)';
+      textColor = 'var(--ds-text-primary)';
     }
   }
 
   const accentColor = customAccent || product.accentColor || 'var(--ds-brand-secondary)';
-  const gradient = customGradient || (pageName === 'discover' ? product.gradient : null);
 
   return { bg, textColor, accentColor, gradient };
 }
