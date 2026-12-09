@@ -18,6 +18,7 @@ import { getFileUrl, resolveProductImage, getDisplayData, getPageTheme, cleanCon
 import { trackMetaViewContent } from '@/lib/metaPixel';
 import localProductsData from '../../../data/productsData';
 import Footer from '@/components/Footer';
+import CommunityReviewsGallery from '@/components/CommunityReviewsGallery';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
@@ -3093,6 +3094,26 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                   </div>
                 </div>
               </section>
+
+        {/* ── WATCH-SPECIFIC COLLECTOR TESTIMONIALS (Between More Information and Straps / Box) ── */}
+        {product?.id && (
+          <CommunityReviewsGallery
+            productId={product.id}
+            productName={product.title}
+            defaultVariantLabel={
+              hasDisplayConfig && Object.keys(activeDisplaySelections).length > 0
+                ? `${product.title} • ${Object.values(activeDisplaySelections).filter(Boolean).join(' • ')}`
+                : product.title
+            }
+            sectionId="watch-reviews"
+            active={true}
+            onReviewsChange={() => {
+              if (typeof window !== 'undefined') {
+                requestAnimationFrame(() => ScrollTrigger?.refresh?.());
+              }
+            }}
+          />
+        )}
 
         {/* ── COMPATIBLE BELTS SECTION (DESKTOP AUTOMATIC HORIZONTAL PINNED SCROLL) ── */}
         {product.productBelts?.length > 0 && (

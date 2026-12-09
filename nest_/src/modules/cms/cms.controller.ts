@@ -1,6 +1,8 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { CmsService } from './cms.service';
 import { AdminRoleGuard } from '../../common/guards/admin-role.guard';
+import { createSafeDiskStorage, safeImageFileFilter } from '../../common/utils/upload-filter';
 
 @Controller('cms')
 export class CmsController {
@@ -110,8 +112,23 @@ export class CmsController {
   }
 
   @Get('community-images')
-  async getCommunityImages() {
-    return this.cmsService.getCommunityImages();
+  async getCommunityImages(@Query('productId') productId?: string) {
+    return this.cmsService.getCommunityImages(productId);
+  }
+
+  @Post('community-images/submit')
+  @UseInterceptors(
+    FileInterceptor('image', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: safeImageFileFilter,
+      storage: createSafeDiskStorage('./uploads'),
+    }),
+  )
+  async submitCommunityReview(
+    @UploadedFile() file: Express.Multer.File,
+    @Body() data: any,
+  ) {
+    return this.cmsService.submitPublicCommunityReview(data, file);
   }
 
   @Get('community-images/all')

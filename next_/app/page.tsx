@@ -1,5 +1,6 @@
 import React from 'react';
 import HomeClient, { HomeInitialData } from '@/components/HomeClient';
+import { mapCommunityGalleryItem } from '@/lib/communityGallery';
 
 export const dynamic = 'force-dynamic';
 
@@ -135,11 +136,7 @@ async function getHomeInitialData(): Promise<HomeInitialData | undefined> {
     : [];
 
   const communityImages = communityList
-    .map((img: any) => ({
-      src: normalizeFileUrl(img.image || img.imageUrl || img.image_url || img.url),
-      alt: img.title || 'The FYLEX World',
-      rotation: Number(img.rotation) || 0,
-    }))
+    .map((img: any) => mapCommunityGalleryItem(img, normalizeFileUrl))
     .filter((img: any) => Boolean(img.src));
 
   const payload: HomeInitialData = {

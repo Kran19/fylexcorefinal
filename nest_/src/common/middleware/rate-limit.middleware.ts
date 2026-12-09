@@ -79,6 +79,11 @@ function resolveTier(method: string, path: string): { tier: string; max: number;
     return { tier: 'checkout_create', max: 25, windowMs: 5 * 60_000 };
   }
 
+  // Tier 3.5: Public customer review photo submissions (anti-spam/storage-flood protection)
+  if (method === 'POST' && path.endsWith('/cms/community-images/submit')) {
+    return { tier: 'review_submit', max: 8, windowMs: 10 * 60_000 };
+  }
+
   // Tier 4: General Write Mutations (POST/PUT/PATCH/DELETE)
   if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
     return { tier: 'api_write', max: 120, windowMs: 60_000 };

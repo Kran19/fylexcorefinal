@@ -27,7 +27,9 @@ export const deleteTestimonial = (id: number | string) => api.delete(`/cms/testi
 export const getHomeSections = () => api.get('/cms/home-sections');
 
 // Community Images (Atelier Chronicles)
-export const getCommunityImages = () => api.get('/cms/community-images');
+export const getCommunityImages = (productId?: number | string | null) =>
+  api.get(productId ? `/cms/community-images?productId=${encodeURIComponent(String(productId))}` : '/cms/community-images');
+export const submitCommunityReview = (formData: FormData) => api.post('/cms/community-images/submit', formData);
 
 const cmsService = {
   getBanners,
@@ -39,7 +41,8 @@ const cmsService = {
   deleteTestimonial,
   getVideoSettings,
   getHomeSections,
-  getCommunityImages
+  getCommunityImages,
+  submitCommunityReview
 };
 
 export default cmsService;

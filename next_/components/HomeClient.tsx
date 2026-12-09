@@ -1,24 +1,18 @@
 // @ts-nocheck
 "use client";
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { fetchFeaturedProducts } from '@/lib/api';
 import cmsService from '@/services/cms.service';
 import { getFileUrl, getDisplayData } from '@/lib/utils';
+import { mapCommunityGalleryItem } from '@/lib/communityGallery';
+import CommunityReviewsGallery from '@/components/CommunityReviewsGallery';
 import { ProductSkeleton } from '@/components/ui/Skeleton';
 
 const HomeFeaturedSwiper = dynamic(() => import('@/components/HomeFeaturedSwiper'), {
   ssr: false,
 });
-
-const injectLogo = (text: string) => {
-  if (!text) return '';
-  return text.replace(
-    /(Fylexx|Fylex|FYLEXX|FYLEX)/gi,
-    '<img src="/fylex_logo_name.webp" alt="$1" width="913" height="110" loading="lazy" decoding="async" style="height: 0.7em; width: auto; display: inline-block; vertical-align: middle; transform: translateY(-0.1em); filter: invert(1);" />'
-  );
-};
 
 // Clean, reliable local & optimized fallback gallery (zero 403/CORS broken URLs)
 const fallbackGallery = [
@@ -41,171 +35,6 @@ const DEFAULT_HOME_SECTIONS: Record<string, boolean> = {
   s4: true,
   featured: true,
   gallery: true,
-};
-
-function buildGalleryColumns(items: any[]) {
-  const cols = [];
-  let idx = 0;
-  let big = true;
-  while (idx < items.length) {
-    const size = big ? 3 : 2;
-    const col = items.slice(idx, idx + size);
-    if (col.length) cols.push(col);
-    idx += size;
-    big = !big;
-  }
-  return cols;
-}
-
-const GalleryCarousel = ({ items, active }: { items?: any[]; active: boolean }) => {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const rafRef = useRef<number | null>(null);
-  const posRef = useRef<number>(0);
-  const velRef = useRef<number>(0);
-  const isDragging = useRef<boolean>(false);
-  const dragStartX = useRef<number>(0);
-  const dragStartPos = useRef<number>(0);
-  const lastDragX = useRef<number>(0);
-  const lastDragTime = useRef<number>(0);
-  const halfWidthRef = useRef<number>(0);
-  const AUTO_SPEED = 0.6;
-
-  useEffect(() => {
-    if (!active) return;
-    const measure = () => {
-      if (trackRef.current) {
-        halfWidthRef.current = trackRef.current.scrollWidth / 2;
-      }
-    };
-    requestAnimationFrame(() => requestAnimationFrame(measure));
-    window.addEventListener('resize', measure, { passive: true });
-    return () => window.removeEventListener('resize', measure);
-  }, [active, items]);
-
-  const tick = useCallback(() => {
-    const half = halfWidthRef.current;
-
-    if (!isDragging.current) {
-      velRef.current *= 0.92;
-      if (Math.abs(velRef.current) < 0.05) velRef.current = 0;
-    }
-
-    posRef.current -= AUTO_SPEED + Math.max(0, velRef.current);
-
-    if (half > 0 && Math.abs(posRef.current) >= half) {
-      posRef.current += half;
-    }
-
-    if (trackRef.current) {
-      trackRef.current.style.transform = `translate3d(${posRef.current}px, 0, 0)`;
-    }
-
-    rafRef.current = requestAnimationFrame(tick);
-  }, []);
-
-  useEffect(() => {
-    if (!active) return;
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-      }
-    };
-  }, [active, tick]);
-
-  const onPointerDown = useCallback((e: any) => {
-    isDragging.current = true;
-    const clientX = 'clientX' in e ? e.clientX : e.touches?.[0]?.clientX ?? 0;
-    dragStartX.current = clientX;
-    dragStartPos.current = posRef.current;
-    lastDragX.current = clientX;
-    lastDragTime.current = performance.now();
-    velRef.current = 0;
-    if (e.pointerId != null) {
-      (trackRef.current as any)?.setPointerCapture?.(e.pointerId);
-    }
-  }, []);
-
-  const onPointerMove = useCallback((e: any) => {
-    if (!isDragging.current) return;
-    const clientX = 'clientX' in e ? e.clientX : e.touches?.[0]?.clientX ?? 0;
-    const delta = clientX - dragStartX.current;
-    const clampedDelta = Math.min(0, delta);
-    posRef.current = dragStartPos.current + clampedDelta;
-
-    const now = performance.now();
-    const dt = now - lastDragTime.current;
-    if (dt > 0) {
-      const rawVel = ((lastDragX.current - clientX) / dt) * (1000 / 60);
-      velRef.current = Math.max(0, rawVel);
-    }
-    lastDragX.current = clientX;
-    lastDragTime.current = now;
-  }, []);
-
-  const onPointerUp = useCallback(() => {
-    isDragging.current = false;
-  }, []);
-
-  const sourceItems = items && items.length > 0 ? items : fallbackGallery;
-  let safeItems = [...sourceItems];
-
-  while (safeItems.length < 20) {
-    safeItems = [...safeItems, ...sourceItems];
-  }
-
-  while (safeItems.length % 5 !== 0 && safeItems.length % 5 !== 3) {
-    safeItems.push(sourceItems[safeItems.length % sourceItems.length]);
-  }
-
-  const cols = buildGalleryColumns(safeItems);
-  const allCols = [...cols, ...cols];
-
-  return (
-    <div
-      className="fylex-gallery-viewport"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerLeave={onPointerUp}
-      onTouchStart={(e: any) => onPointerDown({ clientX: e.touches[0].clientX })}
-      onTouchMove={(e: any) => onPointerMove({ clientX: e.touches[0].clientX })}
-      onTouchEnd={onPointerUp}
-    >
-      <div className="fylex-gallery-track" ref={trackRef}>
-        {allCols.map((col, ci) => (
-          <div className="fylex-gallery-col" key={ci}>
-            {col.map((g, i) => (
-              <div className="fylex-gallery-item" key={i}>
-                <img
-                  src={g.src}
-                  alt={g.alt || 'FYLEX Atelier'}
-                  width={240}
-                  height={260}
-                  loading="lazy"
-                  decoding="async"
-                  draggable={false}
-                  style={
-                    g.rotation
-                      ? {
-                          transform: `rotate(${g.rotation}deg) ${g.rotation % 180 !== 0 ? 'scale(1.35)' : 'scale(1)'}`,
-                          transition: 'transform 0.3s ease',
-                        }
-                      : undefined
-                  }
-                  onError={(e: any) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = '/Rim.webp';
-                  }}
-                />
-                <div className="fylex-overlay" />
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 };
 
 export interface HomeInitialData {
@@ -325,11 +154,7 @@ export default function HomeClient({ initialData }: { initialData?: HomeInitialD
         const cImages = Array.isArray(rawC) ? rawC : [];
         if (cImages.length > 0) {
           setCommunityImages(
-            cImages.map((img: any) => ({
-              src: getFileUrl(img.image || img.imageUrl || img.image_url || img.url),
-              alt: img.title || 'The FYLEX World',
-              rotation: Number(img.rotation) || 0,
-            }))
+            cImages.map((img: any) => mapCommunityGalleryItem(img, getFileUrl))
           );
         }
       }
@@ -968,84 +793,6 @@ export default function HomeClient({ initialData }: { initialData?: HomeInitialD
 
         .s5 { background-image: none !important; }
 
-        .fylex-gallery-section {
-          position: relative;
-          z-index: 10;
-          padding: 80px 0 60px;
-          background: #F9F9F7;
-          border-top: 1px solid rgba(0,0,0,0.06);
-          border-radius: var(--curve, 24px) var(--curve, 24px) 0 0;
-          overflow: hidden;
-          width: 100%;
-          clear: both;
-          margin-top: 0;
-        }
-        .fylex-gallery-header {
-          text-align: center;
-          margin-bottom: 52px;
-          padding: 0 40px;
-          position: relative;
-          z-index: 2;
-        }
-        .fylex-gallery-header h2 {
-          font-family: 'Avenir', 'Neue Haas Grotesk Display Pro', var(--font-inter), 'Inter', sans-serif;
-          font-size: clamp(2rem, 5vw, 3rem);
-          font-weight: 400; color: #111111;
-          letter-spacing: 0.03em; margin: 0 0 12px;
-        }
-        .fylex-gallery-header p {
-          color: #595959; font-size: 0.75rem;
-          text-transform: uppercase; letter-spacing: 0.15em;
-        }
-        .fylex-gallery-viewport {
-          width: 100%; overflow: hidden;
-          cursor: grab; user-select: none;
-          -webkit-user-select: none;
-          touch-action: pan-y;
-          padding: 20px 0 32px;
-          position: relative;
-          z-index: 2;
-        }
-        .fylex-gallery-viewport:active { cursor: grabbing; }
-        .fylex-gallery-track {
-          display: flex; gap: 16px;
-          width: max-content;
-          will-change: transform;
-        }
-        .fylex-gallery-col {
-          display: flex; flex-direction: column;
-          gap: 16px; width: 240px;
-          flex-shrink: 0; align-self: center;
-        }
-        .fylex-gallery-item {
-          position: relative; border-radius: 14px;
-          overflow: hidden;
-          border: 1px solid rgba(0,0,0,0.05);
-          box-shadow: 0 8px 24px rgba(0,0,0,0.05);
-          transition: transform 0.4s cubic-bezier(0.165,0.84,0.44,1),
-                      box-shadow 0.4s cubic-bezier(0.165,0.84,0.44,1);
-          background: #1a1a1a;
-          height: 260px;
-          width: 100%;
-        }
-        .fylex-gallery-item img {
-          width: 100%; height: 100%; object-fit: cover;
-          display: block;
-          transition: transform 0.7s cubic-bezier(0.165,0.84,0.44,1);
-          pointer-events: none; -webkit-user-drag: none;
-        }
-        .fylex-overlay {
-          position: absolute; inset: 0;
-          background: linear-gradient(to top, rgba(0,0,0,0.28), transparent);
-          opacity: 0; transition: opacity 0.35s;
-        }
-        .fylex-gallery-item:hover {
-          transform: translateY(-5px);
-          box-shadow: 0 20px 44px rgba(0,0,0,0.10);
-        }
-        .fylex-gallery-item:hover img { transform: scale(1.06); }
-        .fylex-gallery-item:hover .fylex-overlay { opacity: 1; }
-
         @media (max-width: 768px) {
           .section, .s2, .s3, .s4 {
             background-attachment: scroll !important;
@@ -1060,9 +807,6 @@ export default function HomeClient({ initialData }: { initialData?: HomeInitialD
           .card h1, .card h2 {
             font-size: clamp(1.8rem, 6vw, 2.8rem) !important;
           }
-          .fylex-gallery-section { padding: 60px 0 40px; }
-          .fylex-gallery-col { width: 160px; }
-          .fylex-gallery-track { gap: 10px; }
         }
       `}</style>
 
@@ -1352,16 +1096,12 @@ export default function HomeClient({ initialData }: { initialData?: HomeInitialD
       {/* ── Community Gallery Section (Lazy-mounted offscreen marquee) ── */}
       {homeSections.gallery && (
         <div ref={galleryRef}>
-          <section className="fylex-gallery-section" id="gallery">
-            <div className="fylex-gallery-header">
-              <h2 dangerouslySetInnerHTML={{ __html: injectLogo('The FYLEX World.') }} />
-            </div>
-            {isGalleryVisible ? (
-              <GalleryCarousel items={communityImages.length > 0 ? communityImages : fallbackGallery} active={isGalleryVisible} />
-            ) : (
-              <div style={{ height: 536, width: '100%' }} aria-hidden="true" />
-            )}
-          </section>
+          <CommunityReviewsGallery
+            initialItems={communityImages}
+            fallbackItems={fallbackGallery}
+            active={isGalleryVisible}
+            onReviewsChange={setCommunityImages}
+          />
         </div>
       )}
 

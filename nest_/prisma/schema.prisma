@@ -758,6 +758,7 @@ model Product {
   upSellsFrom         UpSellProduct[]        @relation("ProductUpSellTargets")
   productCareSteps    ProductCareStep[]
   productBelts        ProductBelt[]
+  communityImages     CommunityImage[]
   productBoxes        ProductBox[]
   pageThemes          PageTheme[]
 
@@ -1507,17 +1508,26 @@ model Testimonial {
 }
 
 model CommunityImage {
-  id        Int       @id @default(autoincrement())
-  title     String?
-  image     String
-  sortOrder Int       @default(0) @map("sort_order")
-  isActive  Boolean   @default(true) @map("is_active")
-  rotation  Int       @default(0)
-  createdAt DateTime? @default(now()) @map("created_at")
-  updatedAt DateTime? @updatedAt @map("updated_at")
+  id                  Int       @id @default(autoincrement())
+  productId           Int?      @map("product_id")
+  title               String?
+  image               String
+  rating              Float?
+  authorName          String?   @map("author_name")
+  authorSubtitle      String?   @map("author_subtitle")
+  testimonial         String?   @db.Text
+  submittedByCustomer Boolean   @default(false) @map("submitted_by_customer")
+  sortOrder           Int       @default(0) @map("sort_order")
+  isActive            Boolean   @default(true) @map("is_active")
+  rotation            Int       @default(0)
+  createdAt           DateTime? @default(now()) @map("created_at")
+  updatedAt           DateTime? @updatedAt @map("updated_at")
+
+  product             Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
 
   @@index([isActive], map: "community_images_is_active_index")
   @@index([sortOrder], map: "community_images_sort_order_index")
+  @@index([productId], map: "community_images_product_id_index")
   @@map("community_images")
 }
 

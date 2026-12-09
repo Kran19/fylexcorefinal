@@ -1,9 +1,16 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
+import * as fs from 'fs';
 import { PrismaService } from '../../prisma/prisma.service';
+import { MediaService } from '../media/media.service';
+import { MediaOptimizationService } from '../media/optimization/media-optimization.service';
 
 @Injectable()
 export class CmsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private mediaService: MediaService,
+    private mediaOptimizationService: MediaOptimizationService,
+  ) {}
 
   private parseJson(value: any, defaultValue: any = null): any {
     if (!value || typeof value !== 'string') return value || defaultValue;
@@ -230,39 +237,179 @@ export class CmsService {
     return { success: true };
   }
 
+  private normalizeOptionalText(value: any): string | null {
+    if (value === undefined || value === null) return null;
+    const trimmed = String(value).trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private parseOptionalRating(value: any): number | null {
+    if (value === undefined || value === null || value === '') return null;
+    const num = Number(value);
+    if (!Number.isFinite(num) || num <= 0) return null;
+    const clamped = Math.min(5, Math.max(0.1, num));
+    return Math.round(clamped * 10) / 10;
+  }
+
+  private parseOptionalProductId(value: any): number | null {
+    if (value === undefined || value === null || value === '' || value === 'null') return null;
+    const num = Number(value);
+    if (!Number.isInteger(num) || num <= 0) return null;
+    return num;
+  }
+
+  private async resolveExistingProduct(productId: number | null) {
+    if (!productId) return null;
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true, name: true, slug: true },
+    });
+    if (!product) {
+      throw new BadRequestException('Selected watch was not found.');
+    }
+    return product;
+  }
+
   // Community Images (Atelier Chronicles)
-  async getCommunityImages() {
+  async getCommunityImages(productId?: string | number) {
+    const where: any = { isActive: true };
+    const pid = this.parseOptionalProductId(productId);
+    if (pid) {
+      where.productId = pid;
+    }
     const images = await this.prisma.communityImage.findMany({
-      where: { isActive: true },
-      orderBy: { sortOrder: 'asc' },
+      where,
+      include: { product: { select: { id: true, name: true, slug: true } } },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'desc' }],
     });
     return { success: true, data: images };
   }
 
   async getAllCommunityImages() {
     const images = await this.prisma.communityImage.findMany({
-      orderBy: { sortOrder: 'asc' },
+      include: { product: { select: { id: true, name: true, slug: true } } },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'desc' }],
     });
     return { success: true, data: images };
   }
 
+  /** Accepts a public customer review + wristshot upload from the homepage or watch page gallery. */
+  async submitPublicCommunityReview(data: any, file?: Express.Multer.File) {
+    const cleanupUploadedFile = () => {
+      if (file?.path && fs.existsSync(file.path)) {
+        try {
+          fs.unlinkSync(file.path);
+        } catch {}
+      }
+    };
+
+    if (!file) {
+      throw new BadRequestException('Please upload a photo of your timepiece.');
+    }
+
+    const authorName = this.normalizeOptionalText(data?.authorName);
+    const authorSubtitle = this.normalizeOptionalText(data?.authorSubtitle);
+    const testimonial = this.normalizeOptionalText(data?.testimonial);
+
+    if (!authorName || authorName.length < 2) {
+      cleanupUploadedFile();
+      throw new BadRequestException('Please enter your name (at least 2 characters).');
+    }
+    if (!testimonial || testimonial.length < 5) {
+      cleanupUploadedFile();
+      throw new BadRequestException('Please write a short review (at least 5 characters).');
+    }
+
+    const rawProductId = this.parseOptionalProductId(data?.productId);
+    let productRecord: { id: number; name: string; slug: string } | null = null;
+    try {
+      productRecord = await this.resolveExistingProduct(rawProductId);
+    } catch (err) {
+      cleanupUploadedFile();
+      throw err;
+    }
+
+    const parsedRating = this.parseOptionalRating(data?.rating) ?? 5;
+
+    let imageUrl = `/uploads/${file.filename}`;
+    try {
+      const savedMedia = await this.mediaService.saveUploadedFile(file, '/community-reviews');
+      if (savedMedia?.data?.id) {
+        try {
+          const optimized = await this.mediaOptimizationService.optimizeMediaAsset(
+            savedMedia.data.id,
+            'webp',
+            82,
+            'mobile',
+          );
+          if (optimized?.data?.variant?.filePath) {
+            imageUrl = optimized.data.variant.filePath;
+          }
+        } catch {
+          // Non-fatal: fall back to the saved original file if image optimization is skipped
+        }
+      }
+    } catch (err) {
+      cleanupUploadedFile();
+      throw err;
+    }
+
+    const labelPart = authorSubtitle || productRecord?.name || '';
+    const created = await this.prisma.communityImage.create({
+      data: {
+        productId: productRecord ? productRecord.id : null,
+        title: labelPart ? `${authorName.slice(0, 60)} • ${labelPart.slice(0, 60)}` : authorName.slice(0, 80),
+        image: imageUrl,
+        rating: parsedRating,
+        authorName: authorName.slice(0, 80),
+        authorSubtitle: authorSubtitle ? authorSubtitle.slice(0, 80) : productRecord?.name ? productRecord.name.slice(0, 80) : null,
+        testimonial: testimonial.slice(0, 400),
+        submittedByCustomer: true,
+        sortOrder: 0,
+        isActive: true,
+        rotation: 0,
+      },
+      include: { product: { select: { id: true, name: true, slug: true } } },
+    });
+
+    return { success: true, data: created };
+  }
+
   async createCommunityImage(data: any) {
+    const pid = this.parseOptionalProductId(data.productId);
+    await this.resolveExistingProduct(pid);
+
     const image = await this.prisma.communityImage.create({
       data: {
-        title: data.title || null,
+        productId: pid,
+        title: this.normalizeOptionalText(data.title),
         image: data.image,
+        rating: this.parseOptionalRating(data.rating),
+        authorName: this.normalizeOptionalText(data.authorName),
+        authorSubtitle: this.normalizeOptionalText(data.authorSubtitle),
+        testimonial: this.normalizeOptionalText(data.testimonial),
         sortOrder: Number(data.sortOrder) || 0,
         isActive: data.isActive !== undefined ? data.isActive : true,
         rotation: data.rotation !== undefined ? Number(data.rotation) : 0,
       },
+      include: { product: { select: { id: true, name: true, slug: true } } },
     });
     return { success: true, data: image };
   }
 
   async updateCommunityImage(id: number, data: any) {
     const updateData: any = {};
-    if (data.title !== undefined) updateData.title = data.title;
+    if (data.productId !== undefined) {
+      const pid = this.parseOptionalProductId(data.productId);
+      await this.resolveExistingProduct(pid);
+      updateData.productId = pid;
+    }
+    if (data.title !== undefined) updateData.title = this.normalizeOptionalText(data.title);
     if (data.image !== undefined) updateData.image = data.image;
+    if (data.rating !== undefined) updateData.rating = this.parseOptionalRating(data.rating);
+    if (data.authorName !== undefined) updateData.authorName = this.normalizeOptionalText(data.authorName);
+    if (data.authorSubtitle !== undefined) updateData.authorSubtitle = this.normalizeOptionalText(data.authorSubtitle);
+    if (data.testimonial !== undefined) updateData.testimonial = this.normalizeOptionalText(data.testimonial);
     if (data.sortOrder !== undefined) updateData.sortOrder = Number(data.sortOrder);
     if (data.isActive !== undefined) updateData.isActive = data.isActive === true || data.isActive === 'true';
     if (data.rotation !== undefined) updateData.rotation = Number(data.rotation);
@@ -270,6 +417,7 @@ export class CmsService {
     const image = await this.prisma.communityImage.update({
       where: { id: Number(id) },
       data: updateData,
+      include: { product: { select: { id: true, name: true, slug: true } } },
     });
     return { success: true, data: image };
   }

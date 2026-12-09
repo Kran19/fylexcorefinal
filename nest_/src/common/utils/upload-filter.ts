@@ -31,6 +31,10 @@ const ALLOWED_MIME_PREFIXES = [
   'application/pdf',
 ];
 
+const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif']);
+
+const ALLOWED_IMAGE_MIME_PREFIXES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/avif'];
+
 export function safeMediaFileFilter(_req: any, file: Express.Multer.File, cb: any) {
   const ext = extname(file?.originalname || '').toLowerCase();
   const mime = (file?.mimetype || '').toLowerCase();
@@ -41,6 +45,20 @@ export function safeMediaFileFilter(_req: any, file: Express.Multer.File, cb: an
       new BadRequestException(
         `Unsupported or unsafe file type (${ext || mime}). Allowed formats: JPG, PNG, WebP, AVIF, GIF, MP4, WebM, MOV, PDF.`,
       ),
+      false,
+    );
+  }
+  cb(null, true);
+}
+
+/** Strict image-only Multer filter for public customer review photo uploads. */
+export function safeImageFileFilter(_req: any, file: Express.Multer.File, cb: any) {
+  const ext = extname(file?.originalname || '').toLowerCase();
+  const mime = (file?.mimetype || '').toLowerCase();
+
+  if (!ALLOWED_IMAGE_EXTENSIONS.has(ext) || !ALLOWED_IMAGE_MIME_PREFIXES.some((p) => mime.startsWith(p))) {
+    return cb(
+      new BadRequestException('Please upload a valid watch photo (JPG, PNG, WebP, or AVIF).'),
       false,
     );
   }
