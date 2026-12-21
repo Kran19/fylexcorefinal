@@ -643,6 +643,7 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
       const sendResult = await this.whatsappService.sendAbandonedCartReminder(cleanMobile, {
         templateId: cfg.templateId,
         shopNowUrl: cfg.shopNowUrl,
+        copyCode: cfg.copyCode,
       });
 
       const truncatedResponse = sendResult.apiResult
@@ -848,6 +849,7 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
         enabled: cfg.enabled,
         templateId: cfg.templateId,
         shopNowUrl: cfg.shopNowUrl,
+        copyCode: cfg.copyCode,
         initialDelayHours: Number((cfg.initialDelayMs / 3600000).toFixed(2)),
         repeatIntervalHours: Number((cfg.repeatIntervalMs / 3600000).toFixed(2)),
         maxReminders: cfg.maxReminders,

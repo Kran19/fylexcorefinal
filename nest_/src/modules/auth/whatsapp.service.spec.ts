@@ -46,6 +46,7 @@ describe('WhatsappService - Abandoned Cart Reminder', () => {
     process.env = { ...ORIGINAL_ENV };
     delete process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID;
     delete process.env.ZAPLE_ABANDONED_CART_URL;
+    delete process.env.ZAPLE_ABANDONED_CART_COPY_CODE;
   });
 
   afterAll(() => {
@@ -68,13 +69,15 @@ describe('WhatsappService - Abandoned Cart Reminder', () => {
     expect(body).toContain('name="country_code"\r\n\r\n91');
     expect(body).toContain('name="template_id"\r\n\r\n329255417975119192051983');
     expect(body).toContain('name="template_argument1"\r\n\r\nhttps://fylexwatches.com/cart');
+    expect(body).toContain('name="copy_code"\r\n\r\nWLCOFF20');
     expect(body).not.toContain('name="media_url"');
     expect(body).not.toContain('name="media_url_type"');
   });
 
-  it('picks up updated ZAPLE_ABANDONED_CART_TEMPLATE_ID and ZAPLE_ABANDONED_CART_URL from env', async () => {
+  it('picks up updated ZAPLE_ABANDONED_CART_TEMPLATE_ID, COPY_CODE and URL from env', async () => {
     process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID = '999999999999';
     process.env.ZAPLE_ABANDONED_CART_URL = 'https://fylexwatches.com/cart?coupon=NEW25';
+    process.env.ZAPLE_ABANDONED_CART_COPY_CODE = 'NEW25';
 
     const probe = mockHttpsResponse(200, { success: true });
     const service = new WhatsappService();
@@ -89,6 +92,7 @@ describe('WhatsappService - Abandoned Cart Reminder', () => {
     expect(body).toContain(
       'name="template_argument1"\r\n\r\nhttps://fylexwatches.com/cart?coupon=NEW25',
     );
+    expect(body).toContain('name="copy_code"\r\n\r\nNEW25');
   });
 
   it('reports failure when Zaple rejects with HTTP 4xx or error JSON', async () => {

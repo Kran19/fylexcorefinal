@@ -33,6 +33,7 @@ export class WhatsappService {
   private readonly refundInitiatedTemplateId = process.env.ZAPLE_REFUND_INITIATED_TEMPLATE_ID || '259509717888702541912126';
   private readonly defaultAbandonedCartTemplateId = '329255417975119192051983';
   private readonly defaultAbandonedCartUrl = 'https://fylexwatches.com/cart';
+  private readonly defaultAbandonedCartCopyCode = 'WLCOFF20';
 
   private readonly adminMobiles = (process.env.ZAPLE_ADMIN_MOBILES
     ? process.env.ZAPLE_ADMIN_MOBILES.split(',')
@@ -285,26 +286,32 @@ export class WhatsappService {
   }
 
   /**
-   * Resolves active abandoned-cart template ID & checkout link dynamically from env so promo updates need no code edit.
+   * Resolves active abandoned-cart template ID, Shop Now link, and Copy Offer Code from env so promo updates need no code edit.
    */
   getAbandonedCartTemplateConfig() {
     const templateId = (process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID || this.defaultAbandonedCartTemplateId).trim();
     const shopNowUrl = (process.env.ZAPLE_ABANDONED_CART_URL || this.defaultAbandonedCartUrl).trim();
-    return { templateId, shopNowUrl };
+    const copyCode =
+      process.env.ZAPLE_ABANDONED_CART_COPY_CODE !== undefined
+        ? process.env.ZAPLE_ABANDONED_CART_COPY_CODE.trim()
+        : this.defaultAbandonedCartCopyCode;
+    return { templateId, shopNowUrl, copyCode };
   }
 
   /**
    * Sends "Abandoned Carts - Website" WhatsApp template message (Template ID: 329255417975119192051983).
    * Header: None
    * Variable 1 (template_argument1): Shop Now URL (e.g. https://fylexwatches.com/cart)
+   * Button (copy_code): Offer code for Copy offer code button (e.g. WLCOFF20)
    */
   async sendAbandonedCartReminder(
     mobile: string,
-    options?: { shopNowUrl?: string; templateId?: string },
+    options?: { shopNowUrl?: string; templateId?: string; copyCode?: string },
   ): Promise<{ success: boolean; templateId: string; message: string; apiResult?: any }> {
     const config = this.getAbandonedCartTemplateConfig();
     const templateId = (options?.templateId || config.templateId).trim();
     const shopNowUrl = (options?.shopNowUrl || config.shopNowUrl).trim();
+    const copyCode = (options?.copyCode !== undefined ? options.copyCode : config.copyCode).trim();
 
     const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
     if (cleanMobile.length !== 10) {
@@ -312,17 +319,27 @@ export class WhatsappService {
       return { success: false, templateId, message: 'Invalid mobile number' };
     }
 
-    this.logger.log(`Sending Abandoned Cart WhatsApp [${templateId}] to ${cleanMobile} (Shop Now: ${shopNowUrl})`);
+    this.logger.log(
+      `Sending Abandoned Cart WhatsApp [${templateId}] to ${cleanMobile} (Shop Now: ${shopNowUrl}${
+        copyCode ? `, copy_code: ${copyCode}` : ''
+      })`,
+    );
 
     try {
       const { statusCode, data: apiResult } = await this.dispatchZapleTemplateWithStatus(
         cleanMobile,
         templateId,
         [shopNowUrl],
+        undefined,
+        copyCode ? { copyCode } : undefined,
       );
       const zapleError = this.extractZapleError(statusCode, apiResult);
       if (zapleError) {
-        this.logger.error(`Zaple Abandoned Cart WhatsApp failed for ${cleanMobile} (HTTP ${statusCode}): ${zapleError}`);
+        this.logger.error(
+          `Zaple Abandoned Cart WhatsApp failed for ${cleanMobile} (HTTP ${statusCode}): ${zapleError} | Response: ${JSON.stringify(
+            apiResult,
+          )}`,
+        );
         return { success: false, templateId, message: zapleError, apiResult };
       }
 
@@ -479,7 +496,8 @@ export class WhatsappService {
     mobile: string,
     templateId: string,
     args: string[] = [],
-    media?: { mediaUrlType?: string; base64?: string; imageUrl?: string } | string
+    media?: { mediaUrlType?: string; base64?: string; imageUrl?: string } | string,
+    extraFields?: { copyCode?: string },
   ): Promise<{ statusCode: number; data: any }> {
     return new Promise((resolve, reject) => {
       const fullMobile = mobile.length === 10 ? `91${mobile}` : mobile;
@@ -509,6 +527,10 @@ export class WhatsappService {
       args.forEach((arg, index) => {
         body += `--${boundary}\r\nContent-Disposition: form-data; name="template_argument${index + 1}"\r\n\r\n${arg}\r\n`;
       });
+
+      if (extraFields?.copyCode) {
+        body += `--${boundary}\r\nContent-Disposition: form-data; name="copy_code"\r\n\r\n${extraFields.copyCode}\r\n`;
+      }
 
       body += `--${boundary}--\r\n`;
 

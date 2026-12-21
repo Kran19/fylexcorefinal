@@ -194,6 +194,7 @@ describe('AbandonedCartRecoveryService', () => {
       getAbandonedCartTemplateConfig: jest.fn(() => ({
         templateId: process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID || '329255417975119192051983',
         shopNowUrl: process.env.ZAPLE_ABANDONED_CART_URL || 'https://fylexwatches.com/cart',
+        copyCode: process.env.ZAPLE_ABANDONED_CART_COPY_CODE || 'WLCOFF20',
       })),
       sendAbandonedCartReminder: jest.fn(async () => ({
         success: true,
@@ -298,6 +299,7 @@ describe('AbandonedCartRecoveryService', () => {
     expect(whatsappServiceMock.sendAbandonedCartReminder).toHaveBeenLastCalledWith('9876543210', {
       templateId: '329255417975119192051983',
       shopNowUrl: 'https://fylexwatches.com/cart',
+      copyCode: 'WLCOFF20',
     });
 
     // At Day 1 + 23h: must NOT send Day 2 early
