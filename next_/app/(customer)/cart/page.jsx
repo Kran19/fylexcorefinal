@@ -82,7 +82,7 @@ function CartItemRow({ item, index, onQtyChange, onRemove, onMoveToWishlist, isP
   }
 
   const displayImage = getFileUrl(resolvedImgPath);
-  const redirectUrl = item.redirectUrl || (isBelt ? '/products' : `/explore?watch=${item.productId}&variant=${item.variantId}`);
+  const redirectUrl = item.redirectUrl || (isBelt ? '/products' : `/configured?watch=${item.productId}&variant=${item.variantId}`);
 
   return (
     <div

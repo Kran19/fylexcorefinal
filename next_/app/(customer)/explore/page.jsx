@@ -1252,6 +1252,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
 
         .cfg-hero-swiper {
           width: 100%;
+          height: 100%;
           flex: 1;
           min-height: 0;
           overflow: visible !important;
@@ -1622,8 +1623,9 @@ export function DiscoverContent({ isConfiguredMode = false }) {
             height: 44vh;
           }
           .cfg-hero-product-img {
+            width: 100%;
+            height: 36vh;
             max-height: 38vh;
-            width: auto;
             object-fit: contain;
             transform: scale(1);
           }
@@ -2741,7 +2743,11 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                     if (productCombos[newIndex]) {
                       const targetCombo = productCombos[newIndex];
                       const targetVarId = targetCombo.variantId || targetCombo.id;
-                      if (targetVarId && typeof window !== 'undefined') {
+                      if (
+                        targetVarId &&
+                        typeof window !== 'undefined' &&
+                        window.location.pathname.startsWith('/explore')
+                      ) {
                         const url = new URL(window.location.href);
                         if (url.searchParams.get('variant') !== String(targetVarId)) {
                           url.searchParams.set('variant', targetVarId);
@@ -2772,6 +2778,10 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                 >
                   {productCombos.map((combo, idx) => {
                     const isCenter = idx === activeComboIndex;
+                    const dist = Math.abs(idx - activeComboIndex);
+                    const isNearCenter =
+                      dist <= 1 ||
+                      (productCombos.length >= 5 && dist >= productCombos.length - 1);
                     const slideImg = isCenter && selectedAngleSrc
                       ? selectedAngleSrc
                       : (combo.img || activeDisplayHeroImg || '/assets/fylex-watch-v2/premium.png');
@@ -2780,24 +2790,22 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                         <div
                           className={`cfg-hero-slide-inner ${isCenter ? 'is-center' : 'is-side'}`}
                           onClick={() => {
-                            if (!heroSwiperRef.current) return;
-                            if (isCenter) {
-                              // User clicked centre option -> scrolls to left & next option showed on right!
-                              heroSwiperRef.current.slideNext();
+                            if (!heroSwiperRef.current || isCenter) return;
+                            if (heroSwiperRef.current.params?.loop) {
+                              heroSwiperRef.current.slideToLoop(idx);
                             } else {
-                              if (heroSwiperRef.current.params?.loop) {
-                                heroSwiperRef.current.slideToLoop(idx);
-                              } else {
-                                heroSwiperRef.current.slideTo(idx);
-                              }
+                              heroSwiperRef.current.slideTo(idx);
                             }
                           }}
-                          title={isCenter ? 'Tap to view next configuration' : `View ${cleanConfigName(combo.name, product)}`}
+                          title={isCenter ? (cleanConfigName(combo.name, product) || product.title) : `View ${cleanConfigName(combo.name, product)}`}
                         >
                           <img
                             src={slideImg}
                             alt={combo.name || product.title}
                             className="cfg-hero-product-img"
+                            loading={isNearCenter ? 'eager' : 'lazy'}
+                            fetchPriority={isCenter ? 'high' : 'auto'}
+                            decoding="async"
                             onError={(e) => {
                               e.currentTarget.onerror = null;
                               e.currentTarget.src = '/assets/fylex-watch-v2/premium.png';
@@ -2863,8 +2871,10 @@ export function DiscoverContent({ isConfiguredMode = false }) {
                       <img
                         src={imgUrl}
                         alt={`Angle ${idx + 1}`}
+                        decoding="async"
                         onError={(e) => {
-                          e.currentTarget.style.display = 'none';
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = activeDisplayHeroImg || '/assets/fylex-watch-v2/premium.png';
                         }}
                       />
                     </div>

@@ -3,7 +3,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { fetchCart, addToCartApi, removeFromCartApi, updateCartQtyApi, mergeCartApi } from '../lib/api';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
-import { resolveProductImage, getDisplayData } from '../lib/utils';
+import { resolveProductImage, getDisplayData, extractVariantAttributesList, buildConfiguredVariantUrl } from '../lib/utils';
 import { eventBus, EVENTS } from '../lib/events';
 import { trackMetaAddToCart } from '../lib/metaPixel';
 
@@ -55,6 +55,14 @@ export function CartProvider({ children }) {
         if (!variant || !product) return null;
 
         const display = getDisplayData(product, variant);
+        const redirectUrl = buildConfiguredVariantUrl(
+            product.id,
+            {
+                variantId: variant.id,
+                attributes: extractVariantAttributesList(variant),
+            },
+            '/configured'
+        );
         return {
             ...display,
             id: item.id.toString(),
@@ -66,6 +74,7 @@ export function CartProvider({ children }) {
             unitPrice: Number(item.unitPrice || 0),
             total: Number(item.total || 0),
             image: display.image,
+            redirectUrl,
             qty: item.quantity,
         };
     }).filter(Boolean);
