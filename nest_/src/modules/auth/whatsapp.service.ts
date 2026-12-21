@@ -325,6 +325,17 @@ export class WhatsappService {
     return this.getWelcomeLogoBase64();
   }
 
+  private async fetchImageUrlBuffer(url: string): Promise<Buffer | null> {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return null;
+      const buf = Buffer.from(await res.arrayBuffer());
+      return buf.length > 0 && buf.length <= 8 * 1024 * 1024 ? buf : null;
+    } catch {
+      return null;
+    }
+  }
+
   private async loadMediaBuffer(rawPath?: string | null): Promise<Buffer | null> {
     if (!rawPath || typeof rawPath !== 'string') return null;
     const trimmed = rawPath.trim();
@@ -332,15 +343,7 @@ export class WhatsappService {
 
     if (/^https?:\/\//i.test(trimmed)) {
       if (trimmed.includes('localhost') || trimmed.includes('127.0.0.1')) return null;
-      try {
-        const res = await fetch(trimmed, { signal: AbortSignal.timeout(5000) });
-        if (!res.ok) return null;
-        const arrBuf = await res.arrayBuffer();
-        const buf = Buffer.from(arrBuf);
-        return buf.length > 0 && buf.length <= 8 * 1024 * 1024 ? buf : null;
-      } catch {
-        return null;
-      }
+      return this.fetchImageUrlBuffer(trimmed);
     }
 
     const uploadsRoot = path.resolve(process.cwd(), 'uploads');
@@ -349,10 +352,21 @@ export class WhatsappService {
     const basename = path.basename(uploadRel);
     const nextPublicRoot = path.resolve(process.cwd(), '..', 'next_', 'public');
 
+    const staticAssetPath =
+      cleanRel.startsWith('assets/') || cleanRel.startsWith('watch/')
+        ? `/${cleanRel}`
+        : /^(36mm|40mm|Chocolate-dial|Diamond-paved|Diamondpavedial|Flutted|Olive-green-dial|brilliant-diamond-set|chocolate|everose-gold|goldwatch|left-side|metorite|metoritedial|olive-green|only-dial|premium|right-side|white-gold)\.png$/i.test(
+            basename,
+          )
+        ? `/assets/fylex-watch-v2/${basename}`
+        : null;
+
     const candidatePairs: Array<{ file: string; root: string }> = [
       { file: path.resolve(uploadsRoot, uploadRel), root: uploadsRoot },
       { file: path.resolve(uploadsRoot, basename), root: uploadsRoot },
-      { file: path.resolve(nextPublicRoot, cleanRel), root: nextPublicRoot },
+      ...(staticAssetPath
+        ? [{ file: path.resolve(nextPublicRoot, staticAssetPath.slice(1)), root: nextPublicRoot }]
+        : [{ file: path.resolve(nextPublicRoot, cleanRel), root: nextPublicRoot }]),
     ];
 
     for (const { file, root } of candidatePairs) {
@@ -361,6 +375,22 @@ export class WhatsappService {
           const buf = fs.readFileSync(file);
           if (buf.length > 0) return buf;
         } catch {}
+      }
+    }
+
+    // Seeded watch PNGs live inside fylex-frontend container rather than /app/uploads
+    if (staticAssetPath) {
+      const frontendOrigins = [
+        process.env.INTERNAL_FRONTEND_URL,
+        'http://frontend:3000',
+        process.env.PUBLIC_SITE_URL,
+      ].filter((origin): origin is string => Boolean(origin && origin.trim()));
+
+      for (const origin of frontendOrigins) {
+        const cleanOrigin = origin.trim().replace(/\/+$/, '');
+        if (cleanOrigin.includes('localhost') || cleanOrigin.includes('127.0.0.1')) continue;
+        const buf = await this.fetchImageUrlBuffer(`${cleanOrigin}${staticAssetPath}`);
+        if (buf) return buf;
       }
     }
 
