@@ -44,8 +44,15 @@ function ConfigureContent() {
   const optionsRowRef = useRef(null);
   const optionsDragRef = useRef({ isDown: false, startX: 0, scrollLeft: 0, dragged: false });
 
+  const isInteractingRef = useRef(false);
+  const programmaticScrollUntilRef = useRef(0);
+  const scrollSettleTimerRef = useRef(null);
+
   const handleOptionsMouseDown = (e) => {
     if (!optionsRowRef.current) return;
+    isInteractingRef.current = true;
+    programmaticScrollUntilRef.current = 0;
+    if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
     optionsDragRef.current = {
       isDown: true,
       startX: e.pageX - optionsRowRef.current.offsetLeft,
@@ -66,12 +73,25 @@ function ConfigureContent() {
     }
   };
 
+  const scheduleSnapCheck = () => {
+    if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
+    scrollSettleTimerRef.current = setTimeout(() => {
+      if (isInteractingRef.current || Date.now() < programmaticScrollUntilRef.current) return;
+      snapNearestRef.current();
+    }, 110);
+  };
+
   const handleOptionsMouseUpOrLeave = () => {
+    const wasDown = optionsDragRef.current.isDown;
     optionsDragRef.current.isDown = false;
+    isInteractingRef.current = false;
     if (optionsDragRef.current.dragged) {
       setTimeout(() => {
         optionsDragRef.current.dragged = false;
       }, 0);
+      scheduleSnapCheck();
+    } else if (wasDown) {
+      // Short click will run onClick; avoid premature snap fighting it
     }
   };
 
@@ -83,14 +103,16 @@ function ConfigureContent() {
     const containerRect = container.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
     const elCenterInContainer = (elRect.left - containerRect.left) + (elRect.width / 2);
-    const targetLeft = container.scrollLeft + elCenterInContainer - (container.clientWidth / 2);
+    const targetLeft = Math.max(0, container.scrollLeft + elCenterInContainer - (container.clientWidth / 2));
+    if (Math.abs(container.scrollLeft - targetLeft) < 1.5) return;
+    programmaticScrollUntilRef.current = behavior === 'smooth' ? Date.now() + 500 : Date.now() + 80;
     container.scrollTo({
-      left: Math.max(0, targetLeft),
+      left: targetLeft,
       behavior
     });
   };
 
-  // Auto-scroll options row so the active option stays centered (instant on step mount, smooth on option change)
+  // Single-pass auto-center on step mount/change or option selection (no delayed double-scroll fight)
   useEffect(() => {
     if (loading || !optionsRowRef.current) {
       if (!optionsRowRef.current) prevStepForScrollRef.current = -999;
@@ -99,29 +121,14 @@ function ConfigureContent() {
     const stepChanged = prevStepForScrollRef.current !== currentStep;
     prevStepForScrollRef.current = currentStep;
 
-    let rafId = null;
-    const runCenter = () => {
+    const rafId = requestAnimationFrame(() => {
       if (!optionsRowRef.current) return;
       const activeEl = optionsRowRef.current.querySelector('.opt.active') || optionsRowRef.current.querySelector('.opt');
       if (activeEl) {
         scrollToOption(activeEl, stepChanged ? 'auto' : 'smooth');
       }
-    };
-
-    if (stepChanged) {
-      rafId = requestAnimationFrame(runCenter);
-      return () => {
-        if (rafId) cancelAnimationFrame(rafId);
-      };
-    }
-
-    const timer = setTimeout(() => {
-      rafId = requestAnimationFrame(runCenter);
-    }, 30);
-    return () => {
-      clearTimeout(timer);
-      if (rafId) cancelAnimationFrame(rafId);
-    };
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [loading, currentStep, stepsData.length, userSelections[stepsData[currentStep]?.id]]);
 
   // Re-center active option if viewport width changes
@@ -143,17 +150,18 @@ function ConfigureContent() {
     return () => {
       lenis.destroy();
       gsap.ticker.remove(onTick);
+      if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
     };
   }, []);
 
   const updatePreviewImage = (src) => {
-    if (!src) return;
+    if (!src || src === previewSrc) return;
     setPreviewSrc(src);
     if (previewImgRef.current) {
       gsap.fromTo(
         previewImgRef.current,
-        { scale: 0.95, opacity: 0.7 },
-        { scale: 1, opacity: 1, duration: 0.4, ease: 'power2.out' }
+        { scale: 0.985, opacity: 0.92 },
+        { scale: 1, opacity: 1, duration: 0.22, ease: 'power2.out' }
       );
     }
   };
@@ -186,14 +194,25 @@ function ConfigureContent() {
     return clean;
   };
 
-  // Sync state to URL
+  // Sync state to URL via History API without Next.js RSC soft-navigation lag
   useEffect(() => {
-    if (Object.keys(userSelections).length > 0) {
-      const params = new URLSearchParams(searchParams.toString());
-      Object.entries(userSelections).forEach(([key, val]) => {
-        if (val) params.set(key, val);
+    if (typeof window === 'undefined' || Object.keys(userSelections).length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    Object.entries(userSelections).forEach(([key, val]) => {
+      const cleanKey = String(key || '').trim();
+      if (!cleanKey || !val) return;
+      // Remove any legacy trailing-space keys (e.g. "case ") before setting clean trimmed key
+      Array.from(params.keys()).forEach((existingKey) => {
+        if (existingKey !== cleanKey && existingKey.trim().toLowerCase() === cleanKey.toLowerCase()) {
+          params.delete(existingKey);
+        }
       });
-      router.replace(`?${params.toString()}`, { scroll: false });
+      params.set(cleanKey, val);
+    });
+    const nextQuery = params.toString();
+    const nextUrl = nextQuery ? `${window.location.pathname}?${nextQuery}` : window.location.pathname;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
     }
   }, [userSelections]);
 
@@ -232,28 +251,41 @@ function ConfigureContent() {
         setMedia360(threeSixty);
 
         const attrMap = {};
+        const preloadUrls = new Set();
+        if (mappedProduct.heroImage) preloadUrls.add(mappedProduct.heroImage);
+
         (p.variants || []).forEach(v => {
+          const variantImg = resolveProductImage(p, v);
+          if (variantImg) preloadUrls.add(variantImg);
           (v.variantAttributes || []).forEach(va => {
             const attr = va.attributeValue?.attribute;
-            if (!attr || !attr.name) return;
+            const cleanAttrName = String(attr?.name || '').trim();
+            if (!cleanAttrName) return;
             const valLabel = va.attributeValue?.label || va.attributeValue?.value || '';
             if (!valLabel) return;
-            if (!attrMap[attr.name]) {
-              attrMap[attr.name] = { id: attr.id, title: `Choose your ${attr.name.toLowerCase()}`, options: [] };
+            if (!attrMap[cleanAttrName]) {
+              attrMap[cleanAttrName] = { id: attr.id, title: `Choose your ${cleanAttrName.toLowerCase()}`, options: [] };
             }
-            if (!attrMap[attr.name].options.some(o => o.name === valLabel)) {
-              attrMap[attr.name].options.push({
+            if (!attrMap[cleanAttrName].options.some(o => o.name === valLabel)) {
+              attrMap[cleanAttrName].options.push({
                 name: valLabel,
-                img: resolveProductImage(p, v),
-                dialImg: valLabel.toLowerCase().includes('dial') ? resolveProductImage(p, v) : null
+                img: variantImg,
+                dialImg: valLabel.toLowerCase().includes('dial') ? variantImg : null
               });
             }
           });
         });
 
+        if (typeof window !== 'undefined') {
+          preloadUrls.forEach((url) => {
+            const img = new window.Image();
+            img.src = url;
+          });
+        }
+
         const dynamicSteps = Object.keys(attrMap).map((key, idx, arr) => ({
           ...attrMap[key],
-          id: key.toLowerCase(),
+          id: key.toLowerCase().trim(),
           nextLbl: idx < arr.length - 1 ? Object.keys(attrMap)[idx + 1] : 'Finish & View'
         }));
 
@@ -333,8 +365,13 @@ function ConfigureContent() {
 
         // Load selections from URL or defaults, prioritizing in-stock combinations
         const initialSelections = {};
+        const trimmedSearchMap = {};
+        searchParams.forEach((val, key) => {
+          const cleanKey = String(key || '').trim().toLowerCase();
+          if (cleanKey && val) trimmedSearchMap[cleanKey] = val;
+        });
         dynamicSteps.forEach(step => {
-          const urlVal = searchParams.get(step.id);
+          const urlVal = trimmedSearchMap[step.id] ?? trimmedSearchMap[normalizeAttrKey(step.id)];
           const validOpts = getValidOptionsForStep(step, initialSelections, dynamicSteps, p.variants || []);
           const matchOpt = validOpts.find(o => (o.name || '').toLowerCase() === (urlVal || '').toLowerCase());
           initialSelections[step.id] = matchOpt ? matchOpt.name : (validOpts[0]?.name || step.options[0]?.name || '');
@@ -346,7 +383,7 @@ function ConfigureContent() {
           const vAttrs = v.variantAttributes || [];
           if (vAttrs.length === 0) return false;
           return vAttrs.every(va => {
-            const attrName = (va.attributeValue?.attribute?.name || '').toLowerCase();
+            const attrName = (va.attributeValue?.attribute?.name || '').trim().toLowerCase();
             const valLabel = va.attributeValue?.label || va.attributeValue?.value || '';
             return initialSelections[attrName] === valLabel;
           });
@@ -537,6 +574,39 @@ function ConfigureContent() {
     setActiveThumb(-1);
   };
 
+  const snapNearestRef = useRef(() => {});
+  snapNearestRef.current = () => {
+    const container = optionsRowRef.current;
+    const step = stepsData[currentStep];
+    if (!container || !step) return;
+    const containerRect = container.getBoundingClientRect();
+    const centerX = containerRect.left + (containerRect.width / 2);
+    const items = Array.from(container.querySelectorAll('.opt[data-opt-name]'));
+    if (items.length === 0) return;
+
+    let closestEl = items[0];
+    let minDistance = Infinity;
+    items.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      const elCenter = rect.left + (rect.width / 2);
+      const dist = Math.abs(elCenter - centerX);
+      if (dist < minDistance) {
+        minDistance = dist;
+        closestEl = el;
+      }
+    });
+
+    const optName = closestEl?.getAttribute('data-opt-name') || '';
+    const optImg = closestEl?.getAttribute('data-opt-img') || '';
+    const currentSelected = userSelections[step.id];
+
+    if (optName && optName.toLowerCase() !== String(currentSelected || '').toLowerCase()) {
+      handleOptClick(optName, optImg);
+    } else if (closestEl && minDistance > 2) {
+      scrollToOption(closestEl, 'smooth');
+    }
+  };
+
   const handlePrevStep = () => {
     if (currentStep > 0) {
       const prevStepIdx = currentStep - 1;
@@ -724,7 +794,7 @@ function ConfigureContent() {
           .side-thumbnails-bar { right: 12px; top: 26%; transform: translateY(-50%); gap: 10px; z-index: 45; pointer-events: auto; }
           .side-thumb-item { width: 40px; height: 40px; padding: 4px; }
           .c-selection-controls { padding: 12px 16px 8px; gap: 10px; }
-          .options-row { gap: 14px; font-size: 14px; }
+          .options-row { gap: 20px; font-size: 14px; }
           .c-summary-footer { padding: 16px 20px; flex-direction: column; align-items: flex-start; gap: 12px; }
           .f-add-cart-btn { align-self: flex-end; margin-top: -30px; }
         }
@@ -734,7 +804,7 @@ function ConfigureContent() {
         .options-row {
           display: flex;
           position: relative;
-          gap: 30px;
+          gap: 28px;
           font-size: 16px;
           font-weight: 600;
           color: #8A8A8A;
@@ -885,9 +955,29 @@ function ConfigureContent() {
                 ref={optionsRowRef}
                 data-lenis-prevent="true"
                 data-lenis-prevent-touch="true"
-                onTouchStart={(e) => e.stopPropagation()}
+                onTouchStart={(e) => {
+                  e.stopPropagation();
+                  isInteractingRef.current = true;
+                  programmaticScrollUntilRef.current = 0;
+                  if (scrollSettleTimerRef.current) clearTimeout(scrollSettleTimerRef.current);
+                }}
                 onTouchMove={(e) => e.stopPropagation()}
-                onWheel={(e) => e.stopPropagation()}
+                onTouchEnd={() => {
+                  isInteractingRef.current = false;
+                  scheduleSnapCheck();
+                }}
+                onTouchCancel={() => {
+                  isInteractingRef.current = false;
+                  scheduleSnapCheck();
+                }}
+                onWheel={(e) => {
+                  e.stopPropagation();
+                  programmaticScrollUntilRef.current = 0;
+                }}
+                onScroll={() => {
+                  if (isInteractingRef.current || Date.now() < programmaticScrollUntilRef.current) return;
+                  scheduleSnapCheck();
+                }}
                 onMouseDown={handleOptionsMouseDown}
                 onMouseMove={handleOptionsMouseMove}
                 onMouseUp={handleOptionsMouseUpOrLeave}
@@ -903,22 +993,26 @@ function ConfigureContent() {
                   return (
                     <span
                       key={i}
+                      data-opt-name={opt?.name || ''}
+                      data-opt-img={opt?.img || ''}
                       className={`opt ${isSelected ? 'active' : ''}`}
                       style={{
                         color: isSelected ? '#008767' : '#94a3b8',
                         fontWeight: isSelected ? '700' : '500',
                         cursor: 'pointer',
-                        transition: 'color 0.3s ease',
-                        whiteSpace: 'nowrap',
-                        marginRight: '16px'
+                        transition: 'color 0.2s ease',
+                        whiteSpace: 'nowrap'
                       }}
                       onClick={(e) => {
                         if (optionsDragRef.current.dragged) {
                           e.preventDefault();
                           return;
                         }
-                        handleOptClick(opt?.name, opt?.img);
-                        scrollToOption(e.currentTarget);
+                        if (isSelected) {
+                          scrollToOption(e.currentTarget, 'smooth');
+                        } else {
+                          handleOptClick(opt?.name, opt?.img);
+                        }
                       }}
                     >
                       {opt?.name || ''}
