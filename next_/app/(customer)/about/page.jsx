@@ -6,9 +6,9 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
 import Lenis from 'lenis';
 import Link from 'next/link';
-import { fetchProducts, fetchVariant } from '../../../lib/api';
+import { fetchProducts } from '../../../lib/api';
 import cmsService from '@/services/cms.service';
-import { getFileUrl, resolveProductImage, getDisplayData, resolveProductBackground } from '@/lib/utils';
+import { getFileUrl, resolveProductImage, getDisplayData, resolveProductBackground, resolveFounderVariants } from '@/lib/utils';
 import { useCart } from '@/context/CartContext';
 import { useToast } from '@/context/ToastContext';
 
@@ -36,7 +36,6 @@ export default function About() {
     if (!vId) return;
     setAddingId(vId);
     try {
-      await fetchVariant(vId);
       const res = await addToCart(vId.toString(), 1);
       if (res?.success !== false) {
         setAddedIds(prev => new Set(prev).add(vId));
@@ -60,7 +59,7 @@ export default function About() {
       try {
         const res = await fetchProducts();
         const rawData = res.data || (Array.isArray(res) ? res : []);
-        
+
         const hexToRgb = (hex) => {
           if (!hex) return '196, 163, 90';
           const cleanHex = hex.replace('#', '');
@@ -80,7 +79,7 @@ export default function About() {
           };
         });
         setProducts(mapped);
-        
+
         const { data: settings } = await cmsService.getVideoSettings();
         if (settings && Array.isArray(settings)) {
           const settingMap = {};
@@ -88,16 +87,10 @@ export default function About() {
             if (s.key) settingMap[s.key] = s.value;
           });
           setVideoSettings(settingMap);
-          
+
           const watchIdsStr = settingMap.founder_watch_ids || settingMap.founder_watch_id;
           if (watchIdsStr) {
-            const ids = watchIdsStr.split(',').map(id => id.trim()).filter(Boolean);
-            const fetchPromises = ids.map(id => fetchVariant(id));
-            const results = await Promise.all(fetchPromises);
-            const activeVariants = results
-              .filter(res => res && (res.success !== false) && (res.data || res.id))
-              .map(res => res.data || res);
-            setFounderVariants(activeVariants);
+            setFounderVariants(resolveFounderVariants(watchIdsStr, rawData));
           }
         }
       } catch (err) {
@@ -283,8 +276,8 @@ export default function About() {
 
 
       {/* Founder Section */}
-      <section 
-        className="founder-section" 
+      <section
+        className="founder-section"
         style={{
           backgroundColor: '#000',
           color: '#fff',
@@ -294,16 +287,16 @@ export default function About() {
         }}
       >
         <div style={{ maxWidth: '800px', margin: '0 auto' }}>
-          <h2 style={{ 
-            fontSize: '2rem', 
-            textTransform: 'uppercase', 
-            letterSpacing: '4px', 
+          <h2 style={{
+            fontSize: '2rem',
+            textTransform: 'uppercase',
+            letterSpacing: '4px',
             marginBottom: '30px',
             fontWeight: '300'
           }}>
             From The Founder
           </h2>
-          
+
           <div style={{
             fontSize: '1.2rem',
             lineHeight: '1.8',
@@ -315,7 +308,7 @@ export default function About() {
           }}>
             {videoSettings.founder_message || 'Welcome to our premium watch collection. Crafted with precision and passion.'}
           </div>
-          
+
           {founderVariants.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '30px', justifyContent: 'center', marginTop: '40px' }}>
               {founderVariants.map(variant => {
@@ -345,7 +338,7 @@ export default function About() {
                   return `/configured?${params.toString()}`;
                 })();
                 return (
-                  <div 
+                  <div
                     key={variant.id}
                     style={{
                       display: 'inline-block',
@@ -379,8 +372,8 @@ export default function About() {
                     }}>
                       The Founder's Pick
                     </h3>
-                    <img 
-                      src={resolveProductImage(variant.product || variant, variant) || getFileUrl(variant.image || variant.heroImage || (variant.variantImages?.[0]?.media?.fileName ? `/uploads/${variant.variantImages[0].media.fileName}` : '')) || '/assets/fylex-watch-v2/premium.png'} 
+                    <img
+                      src={resolveProductImage(variant.product || variant, variant) || getFileUrl(variant.image || variant.heroImage || (variant.variantImages?.[0]?.media?.fileName ? `/uploads/${variant.variantImages[0].media.fileName}` : '')) || '/assets/fylex-watch-v2/premium.png'}
                       alt={variant.product?.name || variant.name || variant.sku || "Founder's Pick"}
                       style={{
                         width: '180px',
@@ -416,7 +409,7 @@ export default function About() {
                       {variant.formattedPrice || (variant.price ? `₹${Number(variant.price).toLocaleString('en-IN')}` : (variant.product?.formattedPrice || (variant.product?.basePrice ? `₹${Number(variant.product.basePrice).toLocaleString('en-IN')}` : '₹5,999')))}
                     </div>
                     <div style={{ display: 'flex', gap: '10px', marginTop: '15px', justifyContent: 'center', width: '100%' }}>
-                      <button 
+                      <button
                         onClick={(e) => handleAddToCart(e, variant)}
                         disabled={isAdding}
                         style={{
@@ -435,7 +428,7 @@ export default function About() {
                       >
                         {isAdding ? 'ADDING...' : isAdded ? 'ADDED ✓' : 'ADD TO CART'}
                       </button>
-                      <Link 
+                      <Link
                         href={configuredUrl}
                         style={{
                           flex: 1,

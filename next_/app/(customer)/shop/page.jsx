@@ -6,9 +6,9 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
 import Lenis from 'lenis';
 import Link from 'next/link';
-import { fetchProducts, fetchVariant } from '../../../lib/api';
+import { fetchProducts } from '../../../lib/api';
 import cmsService from '@/services/cms.service';
-import { getFileUrl, resolveProductImage, getDisplayData, resolveProductBackground } from '@/lib/utils';
+import { getFileUrl, resolveProductImage, getDisplayData, resolveProductBackground, resolveFounderVariants } from '@/lib/utils';
 import { useCart } from '@/context/CartContext';
 import { useToast } from '@/context/ToastContext';
 
@@ -76,10 +76,11 @@ export default function Shop() {
           });
           setVideoSettings(videoMap);
           
-          if (videoMap.founder_watch_id) {
-            const variantRes = await fetchVariant(videoMap.founder_watch_id);
-            if (variantRes.success && variantRes.data) {
-                setFounderVariant(variantRes.data);
+          const founderPickId = videoMap.founder_watch_id || videoMap.founder_watch_ids;
+          if (founderPickId) {
+            const resolved = resolveFounderVariants(founderPickId, rawData);
+            if (resolved[0]) {
+              setFounderVariant(resolved[0]);
             }
           }
         }

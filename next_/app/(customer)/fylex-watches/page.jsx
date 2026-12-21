@@ -2,9 +2,9 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { fetchProducts, fetchVariant } from '@/lib/api';
+import { fetchProducts } from '@/lib/api';
 import cmsService from '@/services/cms.service';
-import { getFileUrl, resolveProductImage, getDisplayData, cleanConfigName } from '@/lib/utils';
+import { getFileUrl, resolveProductImage, getDisplayData, cleanConfigName, resolveFounderVariants } from '@/lib/utils';
 import { useCart } from '@/context/CartContext';
 
 export default function FylexWatchesPage() {
@@ -88,23 +88,12 @@ export default function FylexWatchesPage() {
           });
         }
 
-        // 1. Fetch Founder's Pick variants (matching About page)
+        // 1. Resolve Founder's Pick variants directly from loaded products (avoids 404s on stale IDs)
         const founderIdsStr = settingMap.founder_watch_ids || settingMap.founder_watch_id || '';
-        let founders = [];
-        if (founderIdsStr) {
-          const ids = founderIdsStr.split(',').map(id => id.trim()).filter(Boolean);
-          const results = await Promise.all(ids.map(id => fetchVariant(id).catch(() => null)));
-          founders = results
-            .filter(res => res && res.success !== false && (res.data || res.id))
-            .map(res => {
-              const v = res.data || res;
-              return {
-                ...v,
-                isFounderPick: true,
-                product: v.product || rawProducts.find(p => p.id === v.productId) || null
-              };
-            });
-        }
+        const founders = resolveFounderVariants(founderIdsStr, rawProducts).map(v => ({
+          ...v,
+          isFounderPick: true,
+        }));
         setFounderVariants(founders);
 
         // 2. Fetch Curated Pre-Configured variants from all watch lines

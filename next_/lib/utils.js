@@ -550,4 +550,44 @@ export function getPageTheme(product, pageName = 'discover', overrides = null) {
   return { bg, textColor, accentColor, gradient };
 }
 
+/**
+ * Resolves saved Founder's Pick variant IDs against an active products list
+ * without triggering per-ID /variants/:id requests for deleted or stale IDs.
+ */
+export function resolveFounderVariants(founderIdsInput, productsList = []) {
+  if (!founderIdsInput || !Array.isArray(productsList) || productsList.length === 0) {
+    return [];
+  }
+
+  const rawIds = Array.isArray(founderIdsInput)
+    ? founderIdsInput
+    : String(founderIdsInput).split(',');
+
+  const ids = [];
+  const seenIds = new Set();
+  rawIds.forEach((raw) => {
+    const clean = String(raw || '').trim();
+    if (clean && !seenIds.has(clean)) {
+      seenIds.add(clean);
+      ids.push(clean);
+    }
+  });
+
+  if (ids.length === 0) return [];
+
+  const variantById = new Map();
+  productsList.forEach((product) => {
+    (product?.variants || []).forEach((variant) => {
+      if (variant?.id !== undefined && variant?.id !== null) {
+        variantById.set(String(variant.id), {
+          ...variant,
+          product: variant.product || product,
+        });
+      }
+    });
+  });
+
+  return ids.map((id) => variantById.get(id)).filter(Boolean);
+}
+
 

@@ -6,7 +6,7 @@ import PageHeader from '@/components/admin/ui/PageHeader';
 import Loader from '@/components/admin/ui/Loader';
 import { useToast } from '@/context/ToastContext';
 import { useAdminData } from '@/context/AdminDataContext';
-import { getFileUrl } from '@/lib/utils';
+import { getFileUrl, resolveFounderVariants } from '@/lib/utils';
 import MediaPickerModal from '@/components/admin/MediaPickerModal';
 
 const DEFAULT_SETTINGS = {
@@ -106,7 +106,16 @@ export default function AboutPageManager() {
         e.preventDefault();
         setSaving(true);
         try {
-            await settingsService.updateSettings(settings);
+            let payloadSettings = settings;
+            if (!adminLoading?.products && Array.isArray(adminData?.products) && adminData.products.length > 0 && settings.founder_watch_ids) {
+                const validIds = resolveFounderVariants(settings.founder_watch_ids, adminData.products).map(v => String(v.id));
+                const cleanedIdsStr = validIds.join(', ');
+                if (cleanedIdsStr !== settings.founder_watch_ids) {
+                    payloadSettings = { ...settings, founder_watch_ids: cleanedIdsStr };
+                    setSettings(payloadSettings);
+                }
+            }
+            await settingsService.updateSettings(payloadSettings);
             toast?.success?.("About Page settings saved successfully!");
         } catch (err) {
             console.error("Failed to save settings", err);
@@ -273,7 +282,12 @@ export default function AboutPageManager() {
                                                 <div 
                                                     key={variant.id}
                                                     onClick={() => {
-                                                        const currentIds = settings.founder_watch_ids ? settings.founder_watch_ids.split(',').map(id => id.trim()).filter(id => id) : [];
+                                                        const validIdSet = new Set(
+                                                            (adminData?.products || []).flatMap(p => (p.variants || []).map(v => String(v.id)))
+                                                        );
+                                                        const currentIds = settings.founder_watch_ids
+                                                            ? settings.founder_watch_ids.split(',').map(id => id.trim()).filter(id => id && (validIdSet.size === 0 || validIdSet.has(id)))
+                                                            : [];
                                                         let newIds;
                                                         if (isSelected) {
                                                             newIds = currentIds.filter(id => id !== variant.id.toString());
