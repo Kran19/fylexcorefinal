@@ -2177,10 +2177,11 @@ export class OrderService {
       : (cart.offer?.code && Number(totals.couponDiscount) > 0 ? cart.offer.code : '');
     const appliedCredits = Number(totals.appliedCredits || totals.creditDiscount || 0);
 
+    const generatedReceipt = receipt || `fyl_${cart.id}_${Date.now()}`;
     const rzpOrder = await this.paymentService.createMagicOrder({
       amountPaise: finalAmountPaise,
       currency: 'INR',
-      receipt: receipt || `fyl_${cart.id}_${Date.now()}`,
+      receipt: generatedReceipt,
       lineItems,
       lineItemsTotalPaise: finalAmountPaise,
       notes: {
@@ -2198,6 +2199,7 @@ export class OrderService {
 
     this.logCheckoutInitiated({
       razorpayOrderId: rzpOrder.id,
+      receipt: rzpOrder.receipt || generatedReceipt,
       cart,
       userId: String(userId),
       subtotal: Number(totals.subtotal || 0),
@@ -2223,18 +2225,143 @@ export class OrderService {
   }
 
   /**
+   * Resolves a Magic Checkout callback payload (`shipping-info`, `promotions`, `apply-promotion`)
+   * even when Razorpay passes our merchant `receipt` (`fyl_...`) in `payload.order_id` instead of `order_...`.
+   */
+  private async resolveMagicOrderContext(payload: any): Promise<{
+    razorpayOrderId: string;
+    receiptId: string;
+    rzpOrder: any;
+    notes: Record<string, any>;
+    cartId: number | null;
+    userId: string;
+  }> {
+    const rawOrderId = String(payload?.order_id || '').trim();
+    const rawRzpOrderId = String(payload?.razorpay_order_id || '').trim();
+    const explicitReceipt = String(payload?.receipt || '').trim();
+
+    let razorpayOrderId = rawRzpOrderId.startsWith('order_')
+      ? rawRzpOrderId
+      : rawOrderId.startsWith('order_')
+      ? rawOrderId
+      : '';
+    const receiptId =
+      explicitReceipt || (rawOrderId && !rawOrderId.startsWith('order_') ? rawOrderId : '');
+
+    let rzpOrder: any = null;
+    let notes: Record<string, any> = {};
+    let cartId: number | null = Number(payload?.cart_id || payload?.notes?.cartId || 0) || null;
+    let userId = String(payload?.notes?.userId || payload?.user_id || '').trim();
+
+    const mergeLogMetadata = (logRow: any) => {
+      if (!logRow) return;
+      let parsed: any = {};
+      try {
+        parsed = logRow.newData ? JSON.parse(logRow.newData) : {};
+      } catch {
+        parsed = {};
+      }
+      if (!razorpayOrderId) {
+        const candidateId = String(parsed?.razorpayOrderId || logRow.oldData || '').trim();
+        if (candidateId.startsWith('order_')) razorpayOrderId = candidateId;
+      }
+      if (!cartId && parsed?.cartId) {
+        cartId = Number(parsed.cartId) || null;
+      }
+      if (!userId && (parsed?.userId || parsed?.sessionId || logRow.customerId)) {
+        userId = String(parsed?.userId || parsed?.sessionId || logRow.customerId);
+      }
+      if (!notes.preAppliedCoupon && parsed?.couponCode) {
+        notes.preAppliedCoupon = String(parsed.couponCode);
+      }
+      if (!notes.paymentMode && parsed?.mode === 'partial_cod_magic') {
+        notes.paymentMode = 'partial_cod';
+      }
+    };
+
+    if (!razorpayOrderId && receiptId) {
+      const logMatches = await this.prisma.activityLog
+        .findMany({
+          where: {
+            action: 'CHECKOUT_INITIATED',
+            OR: [{ newData: { contains: receiptId } }, { oldData: receiptId }],
+          },
+          orderBy: { id: 'desc' },
+          take: 5,
+        })
+        .catch(() => []);
+
+      const exactLog = logMatches.find((row: any) => {
+        if (row.oldData === receiptId) return true;
+        try {
+          const parsed = row.newData ? JSON.parse(row.newData) : null;
+          return parsed?.receipt === receiptId;
+        } catch {
+          return false;
+        }
+      });
+      if (exactLog) mergeLogMetadata(exactLog);
+
+      if (!razorpayOrderId) {
+        const lookbackUnix = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60;
+        const recentOrders = await this.paymentService
+          .listRecentOrders(lookbackUnix, undefined, 100)
+          .catch(() => []);
+        const matchedOrder = recentOrders.find(
+          (ro: any) => String(ro?.receipt || '').trim() === receiptId,
+        );
+        if (matchedOrder) {
+          rzpOrder = matchedOrder;
+          razorpayOrderId = String(matchedOrder.id || '');
+        }
+      }
+    }
+
+    if (razorpayOrderId && !rzpOrder) {
+      rzpOrder = await this.paymentService.fetchOrder(razorpayOrderId).catch(() => null);
+    }
+
+    if (rzpOrder?.notes && typeof rzpOrder.notes === 'object') {
+      notes = { ...notes, ...rzpOrder.notes };
+      if (notes.cartId) cartId = Number(notes.cartId) || cartId;
+      if (notes.userId) userId = String(notes.userId);
+    }
+
+    if (razorpayOrderId && (!cartId || !userId)) {
+      const byOrderLog = await this.prisma.activityLog
+        .findFirst({
+          where: { action: 'CHECKOUT_INITIATED', oldData: razorpayOrderId },
+          orderBy: { id: 'desc' },
+        })
+        .catch(() => null);
+      mergeLogMetadata(byOrderLog);
+    }
+
+    return { razorpayOrderId, receiptId, rzpOrder, notes, cartId, userId };
+  }
+
+  /**
    * Step 2a: Razorpay Magic Checkout Server Callback — Real-time Shipping & COD Serviceability.
    * Returns raw JSON (ResponseInterceptor is bypassed for this route).
    */
   async handleMagicShippingInfo(payload: any) {
-    const rzpOrderId = payload?.order_id || payload?.razorpay_order_id;
+    const { razorpayOrderId, rzpOrder } = await this.resolveMagicOrderContext(payload);
     const addresses = Array.isArray(payload?.addresses) ? payload.addresses : [];
     const primaryAddress = addresses[0];
-    if (rzpOrderId) {
-      this.enrichCheckoutContact(rzpOrderId, {
-        contact: payload?.contact || primaryAddress?.contact || payload?.customer_details?.contact,
-        email: payload?.email || primaryAddress?.email || payload?.customer_details?.email,
+    if (razorpayOrderId) {
+      this.enrichCheckoutContact(razorpayOrderId, {
+        contact:
+          payload?.contact ||
+          primaryAddress?.contact ||
+          payload?.customer_details?.contact ||
+          rzpOrder?.customer_details?.contact,
+        email:
+          payload?.email ||
+          primaryAddress?.email ||
+          payload?.customer_details?.email ||
+          rzpOrder?.customer_details?.email,
         customerDetails: {
+          ...(rzpOrder?.customer_details || {}),
           ...(payload?.customer_details || {}),
           shipping_address: primaryAddress || payload?.customer_details?.shipping_address,
         },
@@ -2287,30 +2414,33 @@ export class OrderService {
    */
   async handleMagicGetPromotions(payload: any) {
     try {
-      const rzpOrderId = payload?.order_id || payload?.razorpay_order_id;
       const contact = payload?.contact || payload?.customer_details?.contact || '';
-      let cart: any = null;
-      let userId = '';
+      const { razorpayOrderId, rzpOrder, notes, cartId, userId } =
+        await this.resolveMagicOrderContext(payload);
 
-      if (rzpOrderId) {
-        const rzpOrder = await this.paymentService.fetchOrder(rzpOrderId).catch(() => null);
-        this.enrichCheckoutContact(rzpOrderId, {
+      if (razorpayOrderId) {
+        this.enrichCheckoutContact(razorpayOrderId, {
           contact,
           customerDetails: rzpOrder?.customer_details || payload?.customer_details,
           email: payload?.email,
         });
-        const notes = rzpOrder?.notes || {};
-        if (notes.preAppliedCoupon || notes.paymentMode === 'partial_cod') {
-          // Coupon already applied on /cart or Partial COD advance locked; prevent in-modal stacking
-          return { promotions: [] };
-        }
-        userId = notes.userId || '';
-        cart = await this.findActiveCartWithDetails(userId, notes.cartId ? Number(notes.cartId) : null);
       }
+
+      if (notes.preAppliedCoupon || notes.paymentMode === 'partial_cod') {
+        // Coupon already applied on /cart or Partial COD advance locked; prevent in-modal stacking
+        return { promotions: [] };
+      }
+
+      const cart =
+        cartId || userId ? await this.findActiveCartWithDetails(userId, cartId) : null;
 
       const cartSubtotal = cart
         ? cart.items.reduce((s: number, i: any) => s + (Number(i.total) || Number(i.unitPrice) * Number(i.quantity) || 0), 0)
         : 0;
+
+      if (!cart || cartSubtotal <= 0) {
+        return { promotions: [] };
+      }
 
       const promotions = await this.marketingService.getPublicMagicPromotions(
         userId,
@@ -2330,7 +2460,6 @@ export class OrderService {
    * Step 2c: Razorpay Magic Checkout Server Callback — Validate & Apply Coupon Inside Modal.
    */
   async handleMagicApplyPromotion(payload: any) {
-    const rzpOrderId = payload?.order_id || payload?.razorpay_order_id;
     const rawCode = String(payload?.code || '').trim();
     const contact = payload?.contact || payload?.customer_details?.contact || '';
 
@@ -2341,37 +2470,37 @@ export class OrderService {
       });
     }
 
-    let cart: any = null;
-    let userId = '';
+    const { razorpayOrderId, rzpOrder, notes, cartId, userId } =
+      await this.resolveMagicOrderContext(payload);
 
-    if (rzpOrderId) {
-      const rzpOrder = await this.paymentService.fetchOrder(rzpOrderId).catch(() => null);
-      this.enrichCheckoutContact(rzpOrderId, {
+    if (razorpayOrderId) {
+      this.enrichCheckoutContact(razorpayOrderId, {
         contact,
         customerDetails: rzpOrder?.customer_details || payload?.customer_details,
         email: payload?.email,
       });
-      const notes = rzpOrder?.notes || {};
-      if (notes.paymentMode === 'partial_cod') {
-        throw new BadRequestException({
-          failure_reason: 'Please apply promo codes in your Shopping Cart before booking Partial COD',
-          failure_code: 'COUPON_APPLY_IN_CART',
-        });
-      }
-      if (notes.preAppliedCoupon) {
-        throw new BadRequestException({
-          failure_reason: `Coupon ${notes.preAppliedCoupon} is already applied to your cart`,
-          failure_code: 'COUPON_ALREADY_APPLIED',
-        });
-      }
-      userId = notes.userId || '';
-      cart = await this.findActiveCartWithDetails(userId, notes.cartId ? Number(notes.cartId) : null);
     }
+
+    if (notes.paymentMode === 'partial_cod') {
+      throw new BadRequestException({
+        failure_reason: 'Please apply promo codes in your Shopping Cart before booking Partial COD',
+        failure_code: 'REQUIREMENT_NOT_MET',
+      });
+    }
+    if (notes.preAppliedCoupon) {
+      throw new BadRequestException({
+        failure_reason: `Coupon ${notes.preAppliedCoupon} is already applied to your cart`,
+        failure_code: 'REQUIREMENT_NOT_MET',
+      });
+    }
+
+    const cart =
+      cartId || userId ? await this.findActiveCartWithDetails(userId, cartId) : null;
 
     if (!cart || cart.items.length === 0) {
       throw new BadRequestException({
         failure_reason: 'Cart is empty or expired',
-        failure_code: 'CART_EMPTY',
+        failure_code: 'INVALID_COUPON',
       });
     }
 
@@ -2384,10 +2513,18 @@ export class OrderService {
       const offer = await this.marketingService.validateCoupon(userId, rawCode, subtotal, cart.items, contact);
       const discountRupees = Number(offer.discountAmount || 0);
 
+      if (discountRupees <= 0) {
+        throw new BadRequestException({
+          failure_reason: 'This coupon is not applicable to the items in your cart.',
+          failure_code: 'REQUIREMENT_NOT_MET',
+        });
+      }
+
       if (discountRupees >= subtotal) {
-        throw new BadRequestException(
-          '100% free watch coupons must be applied directly in your Shopping Cart before checkout.',
-        );
+        throw new BadRequestException({
+          failure_reason: '100% free watch coupons must be applied directly in your Shopping Cart before checkout.',
+          failure_code: 'REQUIREMENT_NOT_MET',
+        });
       }
 
       // Attach offer to cart so final order completion records OfferUsage accurately
@@ -2396,21 +2533,25 @@ export class OrderService {
         data: { offerId: offer.id },
       }).catch(() => {});
 
+      const normalizedCode = (offer.code || rawCode).trim().toUpperCase();
       return {
         promotion: {
           reference_id: `offer_${offer.id}`,
-          code: offer.code || rawCode.toUpperCase(),
+          code: normalizedCode,
           type: 'coupon',
           value: Math.round(discountRupees * 100),
           value_type: 'fixed_amount',
-          description: offer.description || `Saved ₹${Math.round(discountRupees)} with ${offer.code}`,
+          description: offer.description || offer.name || `Saved ₹${Math.round(discountRupees)} with ${normalizedCode}`,
         },
       };
     } catch (err: any) {
       const msg = err?.response?.failure_reason || err?.message || 'Invalid or ineligible coupon code';
+      const mappedCode =
+        err?.response?.failure_code ||
+        (err instanceof NotFoundException ? 'INVALID_COUPON' : 'REQUIREMENT_NOT_MET');
       throw new BadRequestException({
         failure_reason: msg,
-        failure_code: 'PROMOTION_INVALID',
+        failure_code: mappedCode,
       });
     }
   }
@@ -3386,6 +3527,7 @@ export class OrderService {
 
   private logCheckoutInitiated(params: {
     razorpayOrderId: string;
+    receipt?: string;
     cart: any;
     userId: string;
     subtotal: number;
@@ -3394,7 +3536,7 @@ export class OrderService {
     couponCode?: string;
     mode: string;
   }) {
-    const { razorpayOrderId, cart, userId, subtotal, discount, value, couponCode, mode } = params;
+    const { razorpayOrderId, receipt, cart, userId, subtotal, discount, value, couponCode, mode } = params;
     const now = new Date();
 
     const itemsSnapshot = (cart?.items || []).map((item: any) => {
@@ -3437,6 +3579,7 @@ export class OrderService {
           oldData: razorpayOrderId,
           newData: JSON.stringify({
             razorpayOrderId,
+            receipt: receipt || '',
             cartId: cart?.id || null,
             userId,
             sessionId: cart?.sessionId || userId,

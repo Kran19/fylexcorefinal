@@ -143,11 +143,14 @@ export class MarketingService {
       where: {
         code: { equals: cleanCode, mode: 'insensitive' },
         status: 1, // Active
-        startsAt: { lte: startsAtLimit },
-        OR: [
-          { endsAt: null },
-          { endsAt: { gte: now } }
-        ]
+        AND: [
+          {
+            OR: [{ startsAt: null }, { startsAt: { lte: startsAtLimit } }],
+          },
+          {
+            OR: [{ endsAt: null }, { endsAt: { gte: now } }],
+          },
+        ],
       },
       include: {
         categories: {
@@ -248,10 +251,13 @@ export class MarketingService {
         status: 1,
         code: { not: null },
         couponType: { in: ['public', 'new_user'] },
-        startsAt: { lte: startsAtLimit },
-        OR: [
-          { endsAt: null },
-          { endsAt: { gte: now } },
+        AND: [
+          {
+            OR: [{ startsAt: null }, { startsAt: { lte: startsAtLimit } }],
+          },
+          {
+            OR: [{ endsAt: null }, { endsAt: { gte: now } }],
+          },
         ],
       },
       include: {
@@ -385,14 +391,14 @@ export class MarketingService {
       status: status,
       offerType: data.offerType || data.type || 'percentage',
       couponType: data.couponType || 'public',
-      discountValue: Number(data.discountValue || 0),
+      discountValue: Number(data.discountValue ?? data.value ?? 0),
       minCartAmount: data.minCartAmount ? Number(data.minCartAmount) : null,
       maxCartAmount: data.maxCartAmount ? Number(data.maxCartAmount) : null,
       maxDiscount: data.maxDiscount ? Number(data.maxDiscount) : null,
       maxUses: data.maxUses ? Number(data.maxUses) : null,
       usesPerCustomer: data.usesPerCustomer ? Number(data.usesPerCustomer) : null,
-      startsAt: data.startsAt ? new Date(data.startsAt) : new Date(),
-      endsAt: data.endsAt ? new Date(data.endsAt) : null,
+      startsAt: data.startsAt || data.starts_at ? new Date(data.startsAt || data.starts_at) : new Date(),
+      endsAt: data.endsAt || data.ends_at ? new Date(data.endsAt || data.ends_at) : null,
       banner: data.banner,
       bannerButtonText: data.bannerButtonText,
       bannerButtonLink: data.bannerButtonLink,
@@ -435,14 +441,22 @@ export class MarketingService {
     if (status !== undefined) payload.status = status;
     if (data.offerType !== undefined || data.type !== undefined) payload.offerType = data.offerType || data.type;
     if (data.couponType !== undefined) payload.couponType = data.couponType;
-    if (data.discountValue !== undefined) payload.discountValue = Number(data.discountValue);
+    if (data.discountValue !== undefined || data.value !== undefined) {
+      payload.discountValue = Number(data.discountValue ?? data.value);
+    }
     if (data.minCartAmount !== undefined) payload.minCartAmount = data.minCartAmount ? Number(data.minCartAmount) : null;
     if (data.maxCartAmount !== undefined) payload.maxCartAmount = data.maxCartAmount ? Number(data.maxCartAmount) : null;
     if (data.maxDiscount !== undefined) payload.maxDiscount = data.maxDiscount ? Number(data.maxDiscount) : null;
     if (data.maxUses !== undefined) payload.maxUses = data.maxUses ? Number(data.maxUses) : null;
     if (data.usesPerCustomer !== undefined) payload.usesPerCustomer = data.usesPerCustomer ? Number(data.usesPerCustomer) : null;
-    if (data.startsAt !== undefined) payload.startsAt = new Date(data.startsAt);
-    if (data.endsAt !== undefined) payload.endsAt = data.endsAt ? new Date(data.endsAt) : null;
+    if (data.startsAt !== undefined || data.starts_at !== undefined) {
+      const sVal = data.startsAt ?? data.starts_at;
+      payload.startsAt = sVal ? new Date(sVal) : null;
+    }
+    if (data.endsAt !== undefined || data.ends_at !== undefined) {
+      const eVal = data.endsAt ?? data.ends_at;
+      payload.endsAt = eVal ? new Date(eVal) : null;
+    }
     if (data.banner !== undefined) payload.banner = data.banner;
     if (data.bannerButtonText !== undefined) payload.bannerButtonText = data.bannerButtonText;
     if (data.bannerButtonLink !== undefined) payload.bannerButtonLink = data.bannerButtonLink;
