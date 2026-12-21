@@ -5,6 +5,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { FYLEX_LOGO_BASE64 } from './whatsapp.constants';
 
+let sharpLib: any = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  sharpLib = require('sharp');
+} catch {
+  sharpLib = null;
+}
+
 interface OtpEntry {
   otp: string;
   expiresAt: number;
@@ -31,9 +39,9 @@ export class WhatsappService {
   private readonly outForDeliveryTemplateId = process.env.ZAPLE_OUT_FOR_DELIVERY_TEMPLATE_ID || '136925717879433254081719';
   private readonly deliveredTemplateId = process.env.ZAPLE_DELIVERED_TEMPLATE_ID || '292200417879435134514663';
   private readonly refundInitiatedTemplateId = process.env.ZAPLE_REFUND_INITIATED_TEMPLATE_ID || '259509717888702541912126';
-  private readonly defaultAbandonedCartTemplateId = '329255417975119192051983';
+  private readonly defaultAbandonedCartTemplateId = '2703195179784584480657';
   private readonly defaultAbandonedCartUrl = 'https://fylexwatches.com/cart';
-  private readonly defaultAbandonedCartCopyCode = 'WLCOFF20';
+  private readonly defaultAbandonedCartCopyCode = '';
 
   private readonly adminMobiles = (process.env.ZAPLE_ADMIN_MOBILES
     ? process.env.ZAPLE_ADMIN_MOBILES.split(',')
@@ -286,7 +294,81 @@ export class WhatsappService {
   }
 
   /**
-   * Resolves active abandoned-cart template ID, Shop Now link, and Copy Offer Code from env so promo updates need no code edit.
+   * Resolves a cart watch/strap media path into a JPEG base64 string safe for WhatsApp IMAGE headers
+   * (converting transparent PNGs or .webp assets via sharp onto a soft light backdrop).
+   */
+  async resolveImageBase64FromMediaPath(rawPath?: string | null): Promise<string> {
+    const buffer = await this.loadMediaBuffer(rawPath);
+    if (buffer && buffer.length > 0) {
+      if (sharpLib) {
+        try {
+          const jpegBuf: Buffer = await sharpLib(buffer)
+            .rotate()
+            .resize(900, 900, {
+              fit: 'contain',
+              background: { r: 243, g: 244, b: 246, alpha: 1 },
+            })
+            .flatten({ background: '#f3f4f6' })
+            .jpeg({ quality: 86 })
+            .toBuffer();
+          return jpegBuf.toString('base64');
+        } catch (err: any) {
+          this.logger.warn(`Sharp conversion skipped for "${rawPath}": ${err?.message || err}`);
+        }
+      }
+
+      if (!String(rawPath || '').toLowerCase().endsWith('.webp')) {
+        return buffer.toString('base64');
+      }
+    }
+
+    return this.getWelcomeLogoBase64();
+  }
+
+  private async loadMediaBuffer(rawPath?: string | null): Promise<Buffer | null> {
+    if (!rawPath || typeof rawPath !== 'string') return null;
+    const trimmed = rawPath.trim();
+    if (!trimmed) return null;
+
+    if (/^https?:\/\//i.test(trimmed)) {
+      if (trimmed.includes('localhost') || trimmed.includes('127.0.0.1')) return null;
+      try {
+        const res = await fetch(trimmed, { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) return null;
+        const arrBuf = await res.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        return buf.length > 0 && buf.length <= 8 * 1024 * 1024 ? buf : null;
+      } catch {
+        return null;
+      }
+    }
+
+    const uploadsRoot = path.resolve(process.cwd(), 'uploads');
+    const cleanRel = trimmed.replace(/^\/+/, '').replace(/^api\//i, '');
+    const uploadRel = cleanRel.startsWith('uploads/') ? cleanRel.slice('uploads/'.length) : cleanRel;
+    const basename = path.basename(uploadRel);
+    const nextPublicRoot = path.resolve(process.cwd(), '..', 'next_', 'public');
+
+    const candidatePairs: Array<{ file: string; root: string }> = [
+      { file: path.resolve(uploadsRoot, uploadRel), root: uploadsRoot },
+      { file: path.resolve(uploadsRoot, basename), root: uploadsRoot },
+      { file: path.resolve(nextPublicRoot, cleanRel), root: nextPublicRoot },
+    ];
+
+    for (const { file, root } of candidatePairs) {
+      if ((file === root || file.startsWith(`${root}${path.sep}`)) && fs.existsSync(file)) {
+        try {
+          const buf = fs.readFileSync(file);
+          if (buf.length > 0) return buf;
+        } catch {}
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Resolves active abandoned-cart template ID, Shop Now link, and optional Copy Offer Code from env so updates need no code edit.
    */
   getAbandonedCartTemplateConfig() {
     const templateId = (process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID || this.defaultAbandonedCartTemplateId).trim();
@@ -299,14 +381,19 @@ export class WhatsappService {
   }
 
   /**
-   * Sends "Abandoned Carts - Website" WhatsApp template message (Template ID: 329255417975119192051983).
-   * Header: None
+   * Sends "Abandoned Carts - Website" WhatsApp template message (Template ID: 2703195179784584480657).
+   * Header: Dynamic Cart Watch Image (media_url_type: base64)
    * Variable 1 (template_argument1): Shop Now URL (e.g. https://fylexwatches.com/cart)
-   * Button (copy_code): Offer code for Copy offer code button (e.g. WLCOFF20)
    */
   async sendAbandonedCartReminder(
     mobile: string,
-    options?: { shopNowUrl?: string; templateId?: string; copyCode?: string },
+    options?: {
+      shopNowUrl?: string;
+      templateId?: string;
+      copyCode?: string;
+      imagePath?: string | null;
+      imageBase64?: string;
+    },
   ): Promise<{ success: boolean; templateId: string; message: string; apiResult?: any }> {
     const config = this.getAbandonedCartTemplateConfig();
     const templateId = (options?.templateId || config.templateId).trim();
@@ -319,10 +406,14 @@ export class WhatsappService {
       return { success: false, templateId, message: 'Invalid mobile number' };
     }
 
+    const headerBase64 = options?.imageBase64
+      ? options.imageBase64.replace(/^data:image\/[a-zA-Z]+;base64,/, '').trim()
+      : await this.resolveImageBase64FromMediaPath(options?.imagePath);
+
     this.logger.log(
-      `Sending Abandoned Cart WhatsApp [${templateId}] to ${cleanMobile} (Shop Now: ${shopNowUrl}${
-        copyCode ? `, copy_code: ${copyCode}` : ''
-      })`,
+      `Sending Abandoned Cart WhatsApp [${templateId}] to ${cleanMobile} (Shop Now: ${shopNowUrl}, Image: ${
+        options?.imagePath || 'fallback-logo'
+      }${copyCode ? `, copy_code: ${copyCode}` : ''})`,
     );
 
     try {
@@ -330,7 +421,7 @@ export class WhatsappService {
         cleanMobile,
         templateId,
         [shopNowUrl],
-        undefined,
+        headerBase64 ? { mediaUrlType: 'base64', base64: headerBase64 } : undefined,
         copyCode ? { copyCode } : undefined,
       );
       const zapleError = this.extractZapleError(statusCode, apiResult);

@@ -157,6 +157,42 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
     return '';
   }
 
+  resolveFirstCartItemImagePath(items: any[] = []): string | null {
+    if (!Array.isArray(items) || items.length === 0) return null;
+
+    for (const item of items) {
+      const vImages = Array.isArray(item?.productVariant?.variantImages)
+        ? item.productVariant.variantImages
+        : [];
+      if (vImages.length > 0) {
+        const primary =
+          vImages.find(
+            (img: any) =>
+              img?.type === 'MAIN' || img?.type === 'PRIMARY' || Number(img?.isPrimary) === 1,
+          ) || vImages[0];
+        const pathVal = primary?.media?.filePath || primary?.media?.fileName;
+        if (pathVal) return String(pathVal);
+      }
+
+      const prodMedia = Array.isArray(item?.productVariant?.product?.productMedia)
+        ? item.productVariant.product.productMedia
+        : Array.isArray(item?.Product?.productMedia)
+        ? item.Product.productMedia
+        : [];
+      if (prodMedia.length > 0) {
+        const primary =
+          prodMedia.find((m: any) => m?.type === 'MAIN' || m?.type === 'PRIMARY') || prodMedia[0];
+        const pathVal = primary?.media?.filePath || primary?.media?.fileName;
+        if (pathVal) return String(pathVal);
+      }
+
+      const beltPath = item?.belt?.image?.filePath || item?.belt?.image?.fileName;
+      if (beltPath) return String(beltPath);
+    }
+
+    return null;
+  }
+
   async markCartRecovered(params: {
     cartId?: number | null;
     razorpayOrderId?: string | null;
@@ -558,6 +594,41 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
             customerId: true,
             _count: { select: { items: true } },
             customer: { select: { id: true, mobile: true } },
+            items: {
+              take: 3,
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+              include: {
+                productVariant: {
+                  include: {
+                    variantImages: {
+                      orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { id: 'asc' }],
+                      include: { media: { select: { filePath: true, fileName: true } } },
+                    },
+                    product: {
+                      include: {
+                        productMedia: {
+                          orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+                          include: { media: { select: { filePath: true, fileName: true } } },
+                        },
+                      },
+                    },
+                  },
+                },
+                Product: {
+                  include: {
+                    productMedia: {
+                      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+                      include: { media: { select: { filePath: true, fileName: true } } },
+                    },
+                  },
+                },
+                belt: {
+                  include: {
+                    image: { select: { filePath: true, fileName: true } },
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -640,10 +711,12 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
         continue;
       }
 
+      const imagePath = this.resolveFirstCartItemImagePath(reminder.cart.items || []);
       const sendResult = await this.whatsappService.sendAbandonedCartReminder(cleanMobile, {
         templateId: cfg.templateId,
         shopNowUrl: cfg.shopNowUrl,
         copyCode: cfg.copyCode,
+        imagePath,
       });
 
       const truncatedResponse = sendResult.apiResult

@@ -40,6 +40,7 @@ describe('AbandonedCartRecoveryService', () => {
                     customerId: c.customerId,
                     _count: { items: c.itemCount },
                     customer: c.customer || null,
+                    items: c.items || [],
                   }
                 : null,
             };
@@ -192,13 +193,13 @@ describe('AbandonedCartRecoveryService', () => {
 
     const whatsappServiceMock: any = {
       getAbandonedCartTemplateConfig: jest.fn(() => ({
-        templateId: process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID || '329255417975119192051983',
+        templateId: process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID || '2703195179784584480657',
         shopNowUrl: process.env.ZAPLE_ABANDONED_CART_URL || 'https://fylexwatches.com/cart',
-        copyCode: process.env.ZAPLE_ABANDONED_CART_COPY_CODE || 'WLCOFF20',
+        copyCode: process.env.ZAPLE_ABANDONED_CART_COPY_CODE || '',
       })),
       sendAbandonedCartReminder: jest.fn(async () => ({
         success: true,
-        templateId: '329255417975119192051983',
+        templateId: '2703195179784584480657',
         message: 'Sent',
         apiResult: { status: true },
       })),
@@ -233,17 +234,17 @@ describe('AbandonedCartRecoveryService', () => {
     process.env = ORIGINAL_ENV;
   });
 
-  it('uses 2-hour Day 1 delay, 24-hour repeat, 4-day max, and template 329255417975119192051983', () => {
+  it('uses 2-hour Day 1 delay, 24-hour repeat, 4-day max, and template 2703195179784584480657', () => {
     const { service } = createMockEnv();
     const cfg = service.getConfig();
     expect(cfg.initialDelayMs).toBe(2 * 60 * 60 * 1000);
     expect(cfg.repeatIntervalMs).toBe(24 * 60 * 60 * 1000);
     expect(cfg.maxReminders).toBe(4);
-    expect(cfg.templateId).toBe('329255417975119192051983');
+    expect(cfg.templateId).toBe('2703195179784584480657');
     expect(cfg.shopNowUrl).toBe('https://fylexwatches.com/cart');
   });
 
-  it('captures Razorpay-registered guest contact and sends 1 message/day for 4 days starting at 2 hours', async () => {
+  it('captures Razorpay-registered guest contact and sends 1 message/day for 4 days with cart watch image', async () => {
     const { service, carts, activityLogs, reminders, rzpOrders, whatsappServiceMock } =
       createMockEnv();
 
@@ -256,6 +257,15 @@ describe('AbandonedCartRecoveryService', () => {
       abandonedAt: t0,
       updatedAt: t0,
       customer: null,
+      items: [
+        {
+          productVariant: {
+            variantImages: [
+              { type: 'MAIN', isPrimary: 1, media: { filePath: 'uploads/watch-501.webp' } },
+            ],
+          },
+        },
+      ],
     });
     activityLogs.push({
       id: 1,
@@ -297,9 +307,10 @@ describe('AbandonedCartRecoveryService', () => {
     const resDay1 = await service.runSweep(d1);
     expect(resDay1.sent).toBe(1);
     expect(whatsappServiceMock.sendAbandonedCartReminder).toHaveBeenLastCalledWith('9876543210', {
-      templateId: '329255417975119192051983',
+      templateId: '2703195179784584480657',
       shopNowUrl: 'https://fylexwatches.com/cart',
-      copyCode: 'WLCOFF20',
+      copyCode: '',
+      imagePath: 'uploads/watch-501.webp',
     });
 
     // At Day 1 + 23h: must NOT send Day 2 early
