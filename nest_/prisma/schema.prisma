@@ -157,8 +157,9 @@ model Customer {
   gender               String?                 @map("gender")
   city                 String?                 @map("city")
   address              String?                 @map("address")
-  activityLogs         ActivityLog[]
-  auditTrail           AuditTrail[]
+  activityLogs           ActivityLog[]
+  abandonedCartReminders AbandonedCartReminder[]
+  auditTrail             AuditTrail[]
   carts                Cart[]
   addresses            CustomerAddress[]
   loyalties            CustomerLoyalty[]
@@ -1171,8 +1172,9 @@ model Cart {
   updatedAt         DateTime?  @updatedAt @map("updated_at")
   items             CartItem[]
   currency          Currency?  @relation(fields: [currencyId], references: [id])
-  customer          Customer?  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  offer             Offer?     @relation(fields: [offerId], references: [id])
+  customer          Customer?              @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  offer             Offer?                 @relation(fields: [offerId], references: [id])
+  abandonedReminder AbandonedCartReminder?
 
   @@unique([customerId, sessionId], map: "carts_customer_id_session_id_unique")
   @@index([status], map: "carts_status_index")
@@ -1569,6 +1571,33 @@ model NotificationLog {
 
   @@index([customerId], map: "notification_logs_customer_id_foreign")
   @@map("notification_logs")
+}
+
+model AbandonedCartReminder {
+  id              Int       @id @default(autoincrement())
+  cartId          Int?      @unique @map("cart_id")
+  customerId      Int?      @map("customer_id")
+  mobile          String
+  razorpayOrderId String?   @map("razorpay_order_id")
+  status          String    @default("active")
+  sentCount       Int       @default(0) @map("sent_count")
+  failureCount    Int       @default(0) @map("failure_count")
+  referenceTime   DateTime  @map("reference_time")
+  lastSentAt      DateTime? @map("last_sent_at")
+  nextSendAt      DateTime  @map("next_send_at")
+  lastTemplateId  String?   @map("last_template_id")
+  lastError       String?   @map("last_error")
+  lastApiResponse String?   @map("last_api_response")
+  stoppedReason   String?   @map("stopped_reason")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  cart            Cart?     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  customer        Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextSendAt], map: "abandoned_cart_reminders_status_next_send_idx")
+  @@index([mobile, lastSentAt], map: "abandoned_cart_reminders_mobile_last_sent_idx")
+  @@index([customerId], map: "abandoned_cart_reminders_customer_idx")
+  @@map("abandoned_cart_reminders")
 }
 
 model OrderSequence {

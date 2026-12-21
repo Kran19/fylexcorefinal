@@ -9,6 +9,7 @@ import { ShiprocketService } from './shiprocket.service';
 import { PaymentService } from '../payment/payment.service';
 import { WhatsappService } from '../auth/whatsapp.service';
 import { AuthService } from '../auth/auth.service';
+import { AbandonedCartRecoveryService } from './abandoned-cart-recovery.service';
 import { isEarlyBirdMobile } from '../marketing/early-bird-mobiles';
 import * as bcrypt from 'bcrypt';
 
@@ -26,6 +27,8 @@ export class OrderService {
     @Inject(forwardRef(() => PaymentService)) private paymentService: PaymentService,
     private whatsappService: WhatsappService,
     @Inject(forwardRef(() => AuthService)) private authService: AuthService,
+    @Inject(forwardRef(() => AbandonedCartRecoveryService))
+    private abandonedCartRecoveryService: AbandonedCartRecoveryService,
   ) { }
 
   // Create order from cart (Checkout)
@@ -2224,7 +2227,19 @@ export class OrderService {
    * Returns raw JSON (ResponseInterceptor is bypassed for this route).
    */
   async handleMagicShippingInfo(payload: any) {
+    const rzpOrderId = payload?.order_id || payload?.razorpay_order_id;
     const addresses = Array.isArray(payload?.addresses) ? payload.addresses : [];
+    const primaryAddress = addresses[0];
+    if (rzpOrderId) {
+      this.enrichCheckoutContact(rzpOrderId, {
+        contact: payload?.contact || primaryAddress?.contact || payload?.customer_details?.contact,
+        email: payload?.email || primaryAddress?.email || payload?.customer_details?.email,
+        customerDetails: {
+          ...(payload?.customer_details || {}),
+          shipping_address: primaryAddress || payload?.customer_details?.shipping_address,
+        },
+      });
+    }
     const pickupPincode = process.env.SHIPROCKET_PICKUP_PINCODE || '360002';
 
     const results = await Promise.all(
@@ -3232,6 +3247,13 @@ export class OrderService {
       event === 'payment.pending' && (paymentEntity?.method || '').toLowerCase() === 'cod';
 
     if (!isPrepaidSuccess && !isMagicCodPlaced) {
+      if (paymentEntity?.contact || paymentEntity?.email || orderEntity?.customer_details) {
+        this.enrichCheckoutContact(razorpayOrderId, {
+          contact: paymentEntity?.contact,
+          email: paymentEntity?.email,
+          customerDetails: orderEntity?.customer_details,
+        });
+      }
       return { status: 'ignored', event };
     }
 
@@ -3517,6 +3539,14 @@ export class OrderService {
         })
         .catch(() => {});
     }
+
+    this.abandonedCartRecoveryService
+      .markCartRecovered({
+        cartId,
+        razorpayOrderId,
+        reason: `Order completed (${orderNumber || `ORD-${orderId}`})`,
+      })
+      .catch(() => {});
 
     const orFilters: any[] = [];
     if (razorpayOrderId) orFilters.push({ oldData: razorpayOrderId });

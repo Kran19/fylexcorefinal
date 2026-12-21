@@ -19,6 +19,7 @@ import {
 import type { Response } from 'express';
 import { OrderService } from './order.service';
 import { InvoiceService } from './invoice.service';
+import { AbandonedCartRecoveryService } from './abandoned-cart-recovery.service';
 import { AdminRoleGuard, extractVerifiedJwtUser } from '../../common/guards/admin-role.guard';
 
 @Controller('orders')
@@ -26,6 +27,7 @@ export class OrderController {
   constructor(
     private readonly orderService: OrderService,
     private readonly invoiceService: InvoiceService,
+    private readonly abandonedCartRecoveryService: AbandonedCartRecoveryService,
   ) {}
 
   @Post()
@@ -78,6 +80,18 @@ export class OrderController {
   @Get('track')
   async trackOrder(@Query('order_id') orderId: string, @Query('mobile') mobile: string) {
     return this.orderService.trackOrder(orderId, mobile);
+  }
+
+  @Get('abandoned-recovery/status')
+  @UseGuards(AdminRoleGuard)
+  async getAbandonedRecoveryStatus() {
+    return this.abandonedCartRecoveryService.getRecoveryStatus();
+  }
+
+  @Post('abandoned-recovery/sweep')
+  @UseGuards(AdminRoleGuard)
+  async runAbandonedRecoverySweep() {
+    return this.abandonedCartRecoveryService.runSweep();
   }
 
   @Get('by-mobile')

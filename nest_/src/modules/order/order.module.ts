@@ -9,12 +9,27 @@ import { OrderStatusHistoryService } from './order-status-history.service';
 import { ShippingService } from './shipping.service';
 import { ShiprocketService } from './shiprocket.service';
 import { InvoiceService } from './invoice.service';
+import { AbandonedCartRecoveryService } from './abandoned-cart-recovery.service';
 
 @Module({
   imports: [PrismaModule, MarketingModule, forwardRef(() => PaymentModule), forwardRef(() => AuthModule)],
   controllers: [OrderController],
-  providers: [OrderService, OrderStatusHistoryService, ShippingService, ShiprocketService, InvoiceService],
-  exports: [OrderService, OrderStatusHistoryService, ShippingService, ShiprocketService, InvoiceService],
+  providers: [
+    OrderService,
+    OrderStatusHistoryService,
+    ShippingService,
+    ShiprocketService,
+    InvoiceService,
+    AbandonedCartRecoveryService,
+  ],
+  exports: [
+    OrderService,
+    OrderStatusHistoryService,
+    ShippingService,
+    ShiprocketService,
+    InvoiceService,
+    AbandonedCartRecoveryService,
+  ],
 })
 export class OrderModule {}
 

@@ -31,6 +31,8 @@ export class WhatsappService {
   private readonly outForDeliveryTemplateId = process.env.ZAPLE_OUT_FOR_DELIVERY_TEMPLATE_ID || '136925717879433254081719';
   private readonly deliveredTemplateId = process.env.ZAPLE_DELIVERED_TEMPLATE_ID || '292200417879435134514663';
   private readonly refundInitiatedTemplateId = process.env.ZAPLE_REFUND_INITIATED_TEMPLATE_ID || '259509717888702541912126';
+  private readonly defaultAbandonedCartTemplateId = '329255417975119192051983';
+  private readonly defaultAbandonedCartUrl = 'https://fylexwatches.com/cart';
 
   private readonly adminMobiles = (process.env.ZAPLE_ADMIN_MOBILES
     ? process.env.ZAPLE_ADMIN_MOBILES.split(',')
@@ -283,6 +285,78 @@ export class WhatsappService {
   }
 
   /**
+   * Resolves active abandoned-cart template ID & checkout link dynamically from env so promo updates need no code edit.
+   */
+  getAbandonedCartTemplateConfig() {
+    const templateId = (process.env.ZAPLE_ABANDONED_CART_TEMPLATE_ID || this.defaultAbandonedCartTemplateId).trim();
+    const shopNowUrl = (process.env.ZAPLE_ABANDONED_CART_URL || this.defaultAbandonedCartUrl).trim();
+    return { templateId, shopNowUrl };
+  }
+
+  /**
+   * Sends "Abandoned Carts - Website" WhatsApp template message (Template ID: 329255417975119192051983).
+   * Header: None
+   * Variable 1 (template_argument1): Shop Now URL (e.g. https://fylexwatches.com/cart)
+   */
+  async sendAbandonedCartReminder(
+    mobile: string,
+    options?: { shopNowUrl?: string; templateId?: string },
+  ): Promise<{ success: boolean; templateId: string; message: string; apiResult?: any }> {
+    const config = this.getAbandonedCartTemplateConfig();
+    const templateId = (options?.templateId || config.templateId).trim();
+    const shopNowUrl = (options?.shopNowUrl || config.shopNowUrl).trim();
+
+    const cleanMobile = String(mobile || '').replace(/\D/g, '').slice(-10);
+    if (cleanMobile.length !== 10) {
+      this.logger.warn(`Cannot send Abandoned Cart WhatsApp: invalid mobile ${mobile}`);
+      return { success: false, templateId, message: 'Invalid mobile number' };
+    }
+
+    this.logger.log(`Sending Abandoned Cart WhatsApp [${templateId}] to ${cleanMobile} (Shop Now: ${shopNowUrl})`);
+
+    try {
+      const { statusCode, data: apiResult } = await this.dispatchZapleTemplateWithStatus(
+        cleanMobile,
+        templateId,
+        [shopNowUrl],
+      );
+      const zapleError = this.extractZapleError(statusCode, apiResult);
+      if (zapleError) {
+        this.logger.error(`Zaple Abandoned Cart WhatsApp failed for ${cleanMobile} (HTTP ${statusCode}): ${zapleError}`);
+        return { success: false, templateId, message: zapleError, apiResult };
+      }
+
+      this.logger.log(`Zaple Abandoned Cart WhatsApp response for ${cleanMobile}: ${JSON.stringify(apiResult)}`);
+      return {
+        success: true,
+        templateId,
+        message: 'Abandoned cart reminder sent successfully via WhatsApp',
+        apiResult,
+      };
+    } catch (error: any) {
+      this.logger.error(`Zaple Abandoned Cart WhatsApp error for ${cleanMobile}: ${error.message}`);
+      return { success: false, templateId, message: error.message };
+    }
+  }
+
+  private extractZapleError(statusCode: number, apiResult: any): string | null {
+    if (statusCode >= 400) {
+      if (apiResult && typeof apiResult === 'object') {
+        return String(apiResult.message || apiResult.error || `HTTP ${statusCode}`);
+      }
+      return `HTTP ${statusCode}`;
+    }
+
+    if (apiResult && typeof apiResult === 'object') {
+      if (apiResult.success === false || apiResult.status === false || apiResult.status === 'error' || apiResult.error) {
+        return String(apiResult.message || apiResult.error || 'Zaple API rejected template request');
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Sends "New Order Received" WhatsApp template notification to owner/admin mobile numbers.
    * Template ID: 35245521788956392740297
    * Variable 1 (template_argument1): Order ID (e.g. ORD-1787835086413)
@@ -391,12 +465,22 @@ export class WhatsappService {
   /**
    * Generic multipart/form-data dispatcher to Zaple.ai API
    */
-  private dispatchZapleTemplate(
+  private async dispatchZapleTemplate(
     mobile: string,
     templateId: string,
     args: string[] = [],
     media?: { mediaUrlType?: string; base64?: string; imageUrl?: string } | string
   ): Promise<any> {
+    const { data } = await this.dispatchZapleTemplateWithStatus(mobile, templateId, args, media);
+    return data;
+  }
+
+  private dispatchZapleTemplateWithStatus(
+    mobile: string,
+    templateId: string,
+    args: string[] = [],
+    media?: { mediaUrlType?: string; base64?: string; imageUrl?: string } | string
+  ): Promise<{ statusCode: number; data: any }> {
     return new Promise((resolve, reject) => {
       const fullMobile = mobile.length === 10 ? `91${mobile}` : mobile;
       const boundary = '----WebKitFormBoundary' + Math.random().toString(36).substring(2);
@@ -414,6 +498,7 @@ export class WhatsappService {
         body += `--${boundary}\r\nContent-Disposition: form-data; name="base64"\r\n\r\n${cleanBase64}\r\n`;
       } else if (mediaObj?.imageUrl) {
         body += 
+          `--${boundary}\r\nContent-Disposition: form-data; name="media_url_type"\r\n\r\npublic_url\r\n` +
           `--${boundary}\r\nContent-Disposition: form-data; name="header_image"\r\n\r\n${mediaObj.imageUrl}\r\n` +
           `--${boundary}\r\nContent-Disposition: form-data; name="media_url"\r\n\r\n${mediaObj.imageUrl}\r\n` +
           `--${boundary}\r\nContent-Disposition: form-data; name="header_media_url"\r\n\r\n${mediaObj.imageUrl}\r\n` +
@@ -436,13 +521,14 @@ export class WhatsappService {
           'Content-Length': Buffer.byteLength(body)
         }
       }, (res) => {
-        let data = '';
-        res.on('data', chunk => data += chunk);
+        let raw = '';
+        res.on('data', chunk => raw += chunk);
         res.on('end', () => {
+          const statusCode = res.statusCode || 0;
           try {
-            resolve(JSON.parse(data));
+            resolve({ statusCode, data: JSON.parse(raw) });
           } catch (e) {
-            resolve(data);
+            resolve({ statusCode, data: raw });
           }
         });
       });
