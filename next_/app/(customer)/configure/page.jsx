@@ -75,34 +75,65 @@ function ConfigureContent() {
     }
   };
 
-  const scrollToOption = (el) => {
-    if (!el || !optionsRowRef.current) return;
-    optionsRowRef.current.scrollTo({
-      left: Math.max(0, el.offsetLeft),
-      behavior: 'smooth'
+  const prevStepForScrollRef = useRef(-999);
+
+  const scrollToOption = (el, behavior = 'smooth') => {
+    const container = optionsRowRef.current;
+    if (!el || !container) return;
+    const containerRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const elCenterInContainer = (elRect.left - containerRect.left) + (elRect.width / 2);
+    const targetLeft = container.scrollLeft + elCenterInContainer - (container.clientWidth / 2);
+    container.scrollTo({
+      left: Math.max(0, targetLeft),
+      behavior
     });
   };
 
-  // Auto-scroll options row so that the selected option scrolls towards the left
+  // Auto-scroll options row so the active option stays centered (instant on step mount, smooth on option change)
   useEffect(() => {
-    if (!optionsRowRef.current) return;
+    if (loading || !optionsRowRef.current) {
+      if (!optionsRowRef.current) prevStepForScrollRef.current = -999;
+      return;
+    }
+    const stepChanged = prevStepForScrollRef.current !== currentStep;
+    prevStepForScrollRef.current = currentStep;
+
+    let rafId = null;
+    const runCenter = () => {
+      if (!optionsRowRef.current) return;
+      const activeEl = optionsRowRef.current.querySelector('.opt.active') || optionsRowRef.current.querySelector('.opt');
+      if (activeEl) {
+        scrollToOption(activeEl, stepChanged ? 'auto' : 'smooth');
+      }
+    };
+
+    if (stepChanged) {
+      rafId = requestAnimationFrame(runCenter);
+      return () => {
+        if (rafId) cancelAnimationFrame(rafId);
+      };
+    }
+
     const timer = setTimeout(() => {
+      rafId = requestAnimationFrame(runCenter);
+    }, 30);
+    return () => {
+      clearTimeout(timer);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [loading, currentStep, stepsData.length, userSelections[stepsData[currentStep]?.id]]);
+
+  // Re-center active option if viewport width changes
+  useEffect(() => {
+    const onResize = () => {
       if (!optionsRowRef.current) return;
       const activeEl = optionsRowRef.current.querySelector('.opt.active');
-      if (activeEl) {
-        optionsRowRef.current.scrollTo({
-          left: Math.max(0, activeEl.offsetLeft),
-          behavior: 'smooth'
-        });
-      } else {
-        optionsRowRef.current.scrollTo({
-          left: 0,
-          behavior: 'smooth'
-        });
-      }
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [currentStep, userSelections[stepsData[currentStep]?.id]]);
+      if (activeEl) scrollToOption(activeEl, 'auto');
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const lenis = new Lenis({ lerp: 0.1, smoothWheel: true, syncTouch: false });
@@ -723,9 +754,10 @@ function ConfigureContent() {
         .options-row:active {
           cursor: grabbing;
         }
+        .options-row::before,
         .options-row::after {
           content: '';
-          flex: 0 0 calc(100% - 120px);
+          flex: 0 0 50%;
           min-height: 1px;
           pointer-events: none;
         }
@@ -848,6 +880,7 @@ function ConfigureContent() {
             <div className="c-selection-controls">
               <div className="step-title">{stepsData[currentStep]?.title}</div>
               <div
+                key={currentStep}
                 className="options-row"
                 ref={optionsRowRef}
                 data-lenis-prevent="true"

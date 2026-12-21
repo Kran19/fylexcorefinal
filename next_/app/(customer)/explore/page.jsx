@@ -35,6 +35,44 @@ function normalizeAttrKey(k) {
   return clean;
 }
 
+const RESERVED_QUERY_KEYS = new Set(['watch', 'mode', 'variant']);
+
+function getProductAttributeKeys(product) {
+  const keys = new Set();
+  if (!product) return keys;
+  (product.variants || []).forEach((v) => {
+    (v.variantAttributes || []).forEach((va) => {
+      const attrName = va.attributeValue?.attribute?.name;
+      if (attrName) keys.add(normalizeAttrKey(attrName));
+    });
+  });
+  (product.combinations || []).forEach((c) => {
+    Object.keys(c.attrMap || {}).forEach((k) => {
+      if (k) keys.add(normalizeAttrKey(k));
+    });
+    (c.attributes || []).forEach((a) => {
+      if (a?.name) keys.add(normalizeAttrKey(a.name));
+    });
+  });
+  return keys;
+}
+
+function extractProductSelections(searchParams, product, lowercaseValues = false) {
+  const result = {};
+  if (!searchParams || typeof searchParams.forEach !== 'function') return result;
+  const allowedKeys = getProductAttributeKeys(product);
+  searchParams.forEach((value, key) => {
+    const cleanKey = String(key || '').toLowerCase().trim();
+    if (!cleanKey || RESERVED_QUERY_KEYS.has(cleanKey)) return;
+    const normKey = normalizeAttrKey(cleanKey);
+    if (!allowedKeys.has(normKey)) return;
+    const cleanVal = String(value ?? '').trim();
+    if (!cleanVal) return;
+    result[normKey] = lowercaseValues ? cleanVal.toLowerCase() : cleanVal;
+  });
+  return result;
+}
+
 export function DiscoverContent({ isConfiguredMode = false }) {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -430,20 +468,17 @@ export function DiscoverContent({ isConfiguredMode = false }) {
     }
 
     if (!targetVariant && variants.length > 0) {
-      const selectionsLocal = {};
-      searchParams.forEach((value, key) => {
-        if (key !== 'watch' && key !== 'mode' && key !== 'variant') {
-          selectionsLocal[key.toLowerCase()] = value;
-        }
-      });
-      targetVariant = variants.find(v => {
-        const vAttrs = v.variantAttributes || [];
-        if (vAttrs.length === 0) return false;
-        return Object.keys(selectionsLocal).every(key => {
-          const va = vAttrs.find(a => a.attributeValue?.attribute?.name?.toLowerCase() === key);
-          return va && va.attributeValue?.label === selectionsLocal[key];
+      const selectionsLocal = extractProductSelections(searchParams, product, true);
+      if (Object.keys(selectionsLocal).length > 0) {
+        targetVariant = variants.find(v => {
+          const vAttrs = v.variantAttributes || [];
+          if (vAttrs.length === 0) return false;
+          return Object.keys(selectionsLocal).every(normKey => {
+            const va = vAttrs.find(a => normalizeAttrKey(a.attributeValue?.attribute?.name) === normKey);
+            return va && (va.attributeValue?.label || '').toLowerCase().trim() === selectionsLocal[normKey];
+          });
         });
-      });
+      }
     }
 
     if (!targetVariant && variants.length > 0) {
@@ -516,14 +551,7 @@ export function DiscoverContent({ isConfiguredMode = false }) {
         );
         if (vIdx !== -1) targetIdx = vIdx;
       } else {
-        const searchAttrMap = {};
-        if (searchParams?.forEach) {
-          searchParams.forEach((val, k) => {
-            if (k !== 'watch' && k !== 'mode' && k !== 'variant') {
-              searchAttrMap[normalizeAttrKey(k)] = val.toLowerCase().trim();
-            }
-          });
-        }
+        const searchAttrMap = extractProductSelections(searchParams, curProduct, true);
         if (Object.keys(searchAttrMap).length > 0) {
           const attrIdx = combos.findIndex(c => {
             const cMap = c.attrMap || {};
@@ -583,16 +611,8 @@ export function DiscoverContent({ isConfiguredMode = false }) {
   }
 
   // ── DYNAMIC VARIANT MATCHING & RESOLUTION (Runs BEFORE image assignment) ──
-  const selections = {};
+  const selections = extractProductSelections(searchParams, product);
   const variantIdParam = searchParams?.get ? searchParams.get('variant') : null;
-
-  if (searchParams && typeof searchParams.forEach === 'function') {
-    searchParams.forEach((value, key) => {
-      if (key !== 'watch' && key !== 'mode' && key !== 'variant') {
-        selections[normalizeAttrKey(key)] = value;
-      }
-    });
-  }
 
   const hasSelections = Object.keys(selections).length > 0;
   let matchingVariant = null;
