@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { PaymentService } from '../payment/payment.service';
 import { WhatsappService } from '../auth/whatsapp.service';
+import { signCartRecoveryToken } from '../cart/cart-recovery-token.util';
 
 export interface RecoveryCandidate {
   cartId: number;
@@ -712,9 +713,15 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
       }
 
       const imagePath = this.resolveFirstCartItemImagePath(reminder.cart.items || []);
+      const checkoutUrl = this.buildRecoveryCheckoutUrl(
+        cfg.shopNowUrl,
+        reminder.cartId,
+        reminder.id,
+        cleanMobile,
+      );
       const sendResult = await this.whatsappService.sendAbandonedCartReminder(cleanMobile, {
         templateId: cfg.templateId,
-        shopNowUrl: cfg.shopNowUrl,
+        shopNowUrl: checkoutUrl,
         copyCode: cfg.copyCode,
         imagePath,
       });
@@ -752,7 +759,7 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
           dayNumber: nextCount,
           maxReminders: cfg.maxReminders,
           templateId: sendResult.templateId,
-          shopNowUrl: cfg.shopNowUrl,
+          shopNowUrl: checkoutUrl,
           now,
         });
 
@@ -945,5 +952,35 @@ export class AbandonedCartRecoveryService implements OnModuleInit, OnModuleDestr
         lastError: r.lastError,
       })),
     };
+  }
+
+  private buildRecoveryCheckoutUrl(
+    baseShopUrl: string,
+    cartId: number | null | undefined,
+    reminderId: number,
+    mobile: string,
+  ): string {
+    const rawBase = (baseShopUrl || 'https://fylexwatches.com/cart').trim();
+    if (!cartId) return rawBase;
+
+    const token = signCartRecoveryToken({
+      purpose: 'cart_recovery',
+      cartId,
+      reminderId,
+      mobile,
+    });
+
+    try {
+      const url = new URL(rawBase);
+      if (url.pathname === '/' || url.pathname === '/checkout' || url.pathname === '/checkout/') {
+        url.pathname = '/cart';
+      }
+      url.searchParams.set('recover', token);
+      url.searchParams.set('autocheckout', '1');
+      return url.toString();
+    } catch {
+      const sep = rawBase.includes('?') ? '&' : '?';
+      return `${rawBase}${sep}recover=${encodeURIComponent(token)}&autocheckout=1`;
+    }
   }
 }

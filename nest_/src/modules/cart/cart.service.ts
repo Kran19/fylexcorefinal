@@ -3,13 +3,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AddToCartDto, UpdateCartItemDto } from './dto/cart.dto';
 import { Prisma } from '@prisma/client';
 import { MarketingService } from '../marketing/marketing.service';
+import { verifyCartRecoveryToken } from './cart-recovery-token.util';
 
 @Injectable()
 export class CartService {
   constructor(
     private prisma: PrismaService,
     private marketingService: MarketingService,
-  ) {}
+  ) { }
 
   // Get or Create active cart for customer
   private async getOrCreateCart(customerId: string | number) {
@@ -34,27 +35,27 @@ export class CartService {
         ],
         status: 'active'
       },
-      include: { 
-        items: { 
-          include: { 
-            productVariant: { 
-              include: { 
-                product: true, 
-                variantAttributes: { 
-                  include: { 
-                    attributeValue: { 
-                      include: { 
-                        attribute: true 
-                      } 
-                    } 
-                  } 
-                }, 
-                variantImages: { 
-                  include: { 
-                    media: true 
-                  } 
-                } 
-              } 
+      include: {
+        items: {
+          include: {
+            productVariant: {
+              include: {
+                product: true,
+                variantAttributes: {
+                  include: {
+                    attributeValue: {
+                      include: {
+                        attribute: true
+                      }
+                    }
+                  }
+                },
+                variantImages: {
+                  include: {
+                    media: true
+                  }
+                }
+              }
             },
             belt: { include: { image: true } }
           },
@@ -62,7 +63,7 @@ export class CartService {
             { createdAt: 'asc' },
             { id: 'asc' }
           ]
-        } 
+        }
       },
     });
 
@@ -73,13 +74,13 @@ export class CartService {
             customer: { connect: { id: Number(customerIdStr) } },
             status: 'active',
           },
-          include: { 
-            items: { 
-              include: { 
+          include: {
+            items: {
+              include: {
                 productVariant: { include: { product: true } },
                 belt: { include: { image: true } }
               }
-            } 
+            }
           },
         });
       } else {
@@ -88,13 +89,13 @@ export class CartService {
             sessionId: customerIdStr,
             status: 'active',
           },
-          include: { 
-            items: { 
-              include: { 
+          include: {
+            items: {
+              include: {
                 productVariant: { include: { product: true } },
                 belt: { include: { image: true } }
               }
-            } 
+            }
           },
         });
       }
@@ -115,7 +116,7 @@ export class CartService {
               unitPrice: liveUnitPrice,
               total: liveUnitPrice * Number(item.quantity || 1),
             },
-          }).catch(() => {});
+          }).catch(() => { });
           item.unitPrice = liveUnitPrice as any;
           item.total = (liveUnitPrice * Number(item.quantity || 1)) as any;
           totalsStale = true;
@@ -152,7 +153,7 @@ export class CartService {
   // Apply a coupon code
   async applyCoupon(customerId: string, code: string) {
     const cart = await this.getOrCreateCart(customerId);
-    
+
     // 1. Validate the coupon
     const offer = await this.marketingService.validateCoupon(customerId, code, Number(cart.subtotal), cart.items);
 
@@ -164,7 +165,7 @@ export class CartService {
 
     // 3. Recalculate totals
     await this.updateCartTotals(cart.id);
-    
+
     return { success: true, message: 'Coupon applied successfully' };
   }
 
@@ -304,7 +305,7 @@ export class CartService {
   // Update item quantity
   async updateItem(customerId: string, itemId: string, dto: UpdateCartItemDto) {
     const iId = Number(itemId);
-    
+
     const item = await this.prisma.cartItem.findUnique({
       where: { id: iId },
       include: { cart: true },
@@ -312,8 +313,8 @@ export class CartService {
 
     const customerIdStr = customerId.toString();
     const isNumeric = !isNaN(Number(customerIdStr)) && !customerIdStr.includes('usr_') && customerIdStr !== '';
-    
-    const ownerMatch = isNumeric 
+
+    const ownerMatch = isNumeric
       ? (item && item.cart.customerId === Number(customerIdStr))
       : (item && item.cart.sessionId === customerIdStr);
 
@@ -325,7 +326,7 @@ export class CartService {
       const variant = await this.prisma.productVariant.findUnique({
         where: { id: item.productVariantId }
       });
-      
+
       if (variant && variant.manageStock) {
         if (!variant.inStock || variant.qty < dto.quantity) {
           throw new BadRequestException(`Not enough stock available. Maximum available is ${variant.qty}.`);
@@ -335,7 +336,7 @@ export class CartService {
       const belt = await this.prisma.belt.findUnique({
         where: { id: item.beltId }
       });
-      
+
       if (belt && belt.stock < dto.quantity) {
         throw new BadRequestException(`Not enough stock available. Maximum available is ${belt.stock}.`);
       }
@@ -371,16 +372,16 @@ export class CartService {
 
     const customerIdStr = (customerId || '').toString();
     const isNumeric = !isNaN(Number(customerIdStr)) && !customerIdStr.includes('usr_') && !customerIdStr.includes('gst_') && customerIdStr !== '';
-    
+
     const ownerMatch = !customerIdStr
       ? true
-      : isNumeric 
+      : isNumeric
         ? (item.cart.customerId === Number(customerIdStr))
         : (item.cart.sessionId === customerIdStr);
 
     if (ownerMatch || !item.cart.customerId) {
       const cartId = item.cartId;
-      await this.prisma.cartItem.delete({ where: { id: iId } }).catch(() => {});
+      await this.prisma.cartItem.delete({ where: { id: iId } }).catch(() => { });
       await this.updateCartTotals(cartId);
     }
     return this.getCart(customerId);
@@ -454,7 +455,7 @@ export class CartService {
     }
 
     // Clean up empty guest cart
-    await this.prisma.cart.delete({ where: { id: guestCart.id } }).catch(() => {});
+    await this.prisma.cart.delete({ where: { id: guestCart.id } }).catch(() => { });
     await this.updateCartTotals(userCart.id);
     return this.getCart(customerId.toString());
   }
@@ -511,7 +512,7 @@ export class CartService {
         await this.prisma.cart.update({
           where: { id: cartId },
           data: { offerId: null },
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
 
@@ -562,6 +563,143 @@ export class CartService {
       .catch((err) => {
         console.warn('Non-blocking ADD_TO_CART log failed:', err?.message || err);
       });
+  }
+
+  /**
+   * Restores an abandoned cart into the caller's session/user without locking pre-applied coupons
+   * so customers can apply coupon codes directly inside Razorpay Magic Checkout.
+   */
+  async recoverCart(recoverToken: string, targetUserId?: string) {
+    let decoded: ReturnType<typeof verifyCartRecoveryToken>;
+    try {
+      decoded = verifyCartRecoveryToken((recoverToken || '').trim());
+    } catch {
+      throw new BadRequestException('Recovery link has expired or is invalid.');
+    }
+
+    const sourceCart = await this.prisma.cart.findFirst({
+      where: { id: decoded.cartId },
+      include: {
+        items: true,
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            mobile: true,
+          },
+        },
+      },
+    });
+
+    if (!sourceCart) {
+      return {
+        recovered: false,
+        empty: true,
+        message: 'Your saved cart could not be found.',
+      };
+    }
+
+    if (sourceCart.status !== 'active') {
+      return {
+        recovered: false,
+        alreadyCompleted: sourceCart.status === 'completed',
+        message:
+          sourceCart.status === 'completed'
+            ? 'This order has already been completed.'
+            : 'Your saved cart is no longer active.',
+      };
+    }
+
+    if (!sourceCart.items || sourceCart.items.length === 0) {
+      return {
+        recovered: false,
+        empty: true,
+        message: 'Your saved cart is currently empty.',
+      };
+    }
+
+    const rawContact = String(sourceCart.customer?.mobile || decoded.mobile || '').replace(/\D/g, '');
+    const cleanContact = rawContact.length >= 10 ? rawContact.slice(-10) : '';
+    const prefill = {
+      name: sourceCart.customer?.name || '',
+      contact: cleanContact,
+    };
+
+    const trimmedTarget = (targetUserId || '').trim();
+    const isNumericTarget = /^\d+$/.test(trimmedTarget);
+
+    // Clear pre-applied offerId so coupon entry remains unlocked inside Razorpay checkout.
+    const clearOfferAndRefresh = async (cartId: number, lookupId: string, returnSessionId: string | null) => {
+      await this.prisma.cart.update({
+        where: { id: cartId },
+        data: { offerId: null },
+      });
+      await this.updateCartTotals(cartId);
+      const cart = await this.getCart(lookupId);
+      return {
+        recovered: true,
+        sessionId: returnSessionId,
+        cart,
+        prefill,
+      };
+    };
+
+    // Case 1: Logged-in caller matches the abandoned cart owner.
+    if (isNumericTarget && sourceCart.customerId && Number(trimmedTarget) === sourceCart.customerId) {
+      return clearOfferAndRefresh(sourceCart.id, String(sourceCart.customerId), null);
+    }
+
+    // Case 2: Source cart is a guest session cart and caller is unauthenticated.
+    if (!isNumericTarget && !sourceCart.customerId && sourceCart.sessionId) {
+      let hasSeparateTargetItems = false;
+      if (trimmedTarget && trimmedTarget !== sourceCart.sessionId) {
+        const existingTarget = await this.prisma.cart.findFirst({
+          where: { sessionId: trimmedTarget, status: 'active' },
+          include: { items: true },
+        });
+        hasSeparateTargetItems = Boolean(existingTarget?.items?.length);
+      }
+
+      if (!hasSeparateTargetItems) {
+        return clearOfferAndRefresh(sourceCart.id, sourceCart.sessionId, sourceCart.sessionId);
+      }
+    }
+
+    // Case 3: Cross-browser / cross-session restore (idempotent item copy without duplicating variants).
+    const effectiveTargetId =
+      trimmedTarget || `gst_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const targetCart = await this.getOrCreateCart(effectiveTargetId);
+    const targetItems: any[] = Array.isArray(targetCart?.items) ? targetCart.items : [];
+
+    for (const srcItem of sourceCart.items) {
+      const alreadyPresent = srcItem.productVariantId
+        ? targetItems.some((ti) => Number(ti.productVariantId) === Number(srcItem.productVariantId))
+        : srcItem.beltId
+          ? targetItems.some((ti) => Number(ti.beltId) === Number(srcItem.beltId))
+          : false;
+
+      if (alreadyPresent) continue;
+
+      const quantity = Math.max(1, Number(srcItem.quantity || 1));
+      const unitPrice = Number(srcItem.unitPrice || 0);
+      await this.prisma.cartItem.create({
+        data: {
+          cartId: targetCart.id,
+          productVariantId: srcItem.productVariantId || null,
+          beltId: srcItem.beltId || null,
+          productId: srcItem.productId || null,
+          quantity,
+          unitPrice,
+          total: unitPrice * quantity,
+          attributes: srcItem.attributes || null,
+        },
+      });
+    }
+
+    const sessionIdToAdopt = isNumericTarget
+      ? null
+      : (targetCart as any)?.sessionId || effectiveTargetId;
+    return clearOfferAndRefresh(targetCart.id, effectiveTargetId, sessionIdToAdopt);
   }
 }
 

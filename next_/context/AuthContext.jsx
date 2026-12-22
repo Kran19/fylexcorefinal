@@ -69,6 +69,14 @@ export const AuthProvider = ({ children }) => {
     };
   }, [verifySession]);
 
+  const adoptGuestId = useCallback((nextGuestId) => {
+    if (!nextGuestId || typeof nextGuestId !== 'string') return;
+    try {
+      localStorage.setItem('fylexx_guest_id', nextGuestId);
+    } catch {}
+    setGuestId(nextGuestId);
+  }, []);
+
   const login = async (credentials) => {
     const result = await loginApi(credentials);
 
@@ -124,7 +132,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, guestId, hasExistingGuestSession, login, loginOtp, logout, signup, loading, verifySession, setSession: persistSession, isAuthenticated: !!user }}>
+    <AuthContext.Provider value={{ user, guestId, hasExistingGuestSession, adoptGuestId, login, loginOtp, logout, signup, loading, verifySession, setSession: persistSession, isAuthenticated: !!user }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,4 +1,5 @@
 import { AbandonedCartRecoveryService } from './abandoned-cart-recovery.service';
+import { verifyCartRecoveryToken } from '../cart/cart-recovery-token.util';
 
 describe('AbandonedCartRecoveryService', () => {
   const ORIGINAL_ENV = process.env;
@@ -308,7 +309,9 @@ describe('AbandonedCartRecoveryService', () => {
     expect(resDay1.sent).toBe(1);
     expect(whatsappServiceMock.sendAbandonedCartReminder).toHaveBeenLastCalledWith('9876543210', {
       templateId: '2703195179784584480657',
-      shopNowUrl: 'https://fylexwatches.com/cart',
+      shopNowUrl: expect.stringMatching(
+        /^https:\/\/fylexwatches\.com\/cart\?recover=[^&]+&autocheckout=1$/,
+      ),
       copyCode: '',
       imagePath: 'uploads/watch-501.webp',
     });
@@ -448,5 +451,36 @@ describe('AbandonedCartRecoveryService', () => {
     saved = Array.from(reminders.values())[0];
     expect(saved.sentCount).toBe(1);
     expect(saved.failureCount).toBe(0);
+  });
+
+  it('sends a personalized cart recovery link with autocheckout=1 and signed recover token', async () => {
+    const { service, carts, whatsappServiceMock } = createMockEnv();
+    const t0 = new Date('2026-12-21T06:00:00.000Z');
+
+    carts.set(955, {
+      id: 955,
+      status: 'active',
+      customerId: 44,
+      itemCount: 1,
+      abandonedAt: null,
+      updatedAt: t0,
+      customer: { id: 44, mobile: '9876501234' },
+      items: [],
+    });
+
+    const d1 = new Date(t0.getTime() + 2 * 60 * 60 * 1000);
+    const res = await service.runSweep(d1);
+    expect(res.sent).toBe(1);
+
+    const payload = whatsappServiceMock.sendAbandonedCartReminder.mock.calls[0][1];
+    const parsedUrl = new URL(payload.shopNowUrl);
+    expect(parsedUrl.pathname).toBe('/cart');
+    expect(parsedUrl.searchParams.get('autocheckout')).toBe('1');
+
+    const rawToken = parsedUrl.searchParams.get('recover') || '';
+    expect(rawToken.length).toBeGreaterThan(20);
+    const decoded = verifyCartRecoveryToken(rawToken);
+    expect(decoded.cartId).toBe(955);
+    expect(decoded.mobile).toBe('9876501234');
   });
 });

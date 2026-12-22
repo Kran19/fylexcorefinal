@@ -274,7 +274,8 @@ export function CartProvider({ children }) {
         updateQty, 
         clearCart, 
         totalCount, 
-        refreshCart: loadCart 
+        refreshCart: loadCart,
+        hydrateCartData: mapCartData
     }}>
       {children}
     </CartContext.Provider>

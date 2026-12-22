@@ -12,6 +12,7 @@ import {
   completeMagicPaymentApi,
   checkMagicOrderApi,
   completeFreeMagicOrderApi,
+  recoverCartApi,
 } from '@/lib/api';
 import { getFileUrl } from '@/lib/utils';
 import {
@@ -172,15 +173,29 @@ function CartItemRow({ item, index, onQtyChange, onRemove, onMoveToWishlist, isP
 function CartContent() {
   const navigate = useRouter();
   const searchParams = useSearchParams();
-  const { items, updateQty, removeFromCart, clearCart, totals: cartTotals, processingItems } = useCart();
+  const {
+    items,
+    loading: cartLoading,
+    updateQty,
+    removeFromCart,
+    clearCart,
+    totals: cartTotals,
+    processingItems,
+    hydrateCartData,
+  } = useCart();
   const { toggleWishlist } = useWishlist();
-  const { user, guestId, setSession } = useAuth();
+  const { user, guestId, loading: authLoading, setSession, adoptGuestId } = useAuth();
   const { prependRawOrder, refreshOrders } = useOrder();
 
   const [heroVisible, setHeroVisible] = useState(true);
   const summaryRef = useRef(null);
   const paymentHandledRef = useRef(false);
   const autoTriggeredRef = useRef(false);
+  const recoveredTokenRef = useRef('');
+  const recoveredPrefillRef = useRef(null);
+  const [isRecovering, setIsRecovering] = useState(false);
+  const [recoveryReady, setRecoveryReady] = useState(false);
+  const [totalsSynced, setTotalsSynced] = useState(false);
 
   // Coupon & FYLEX Credits State
   const [couponInput, setCouponInput] = useState('');
@@ -266,6 +281,7 @@ function CartContent() {
       if (!activeId || items.length === 0) return;
 
       setIsCalculating(true);
+      setTotalsSynced(false);
       try {
         const res = await calculateTotalApi(activeId, null, appliedCoupon || undefined, useCredits);
         if (cancelled) return;
@@ -308,7 +324,10 @@ function CartContent() {
           }));
         }
       } finally {
-        if (!cancelled) setIsCalculating(false);
+        if (!cancelled) {
+          setIsCalculating(false);
+          setTotalsSynced(true);
+        }
       }
     };
 
@@ -409,6 +428,7 @@ function CartContent() {
       const rzpOrderId = initRes.data.id;
       const rzpKey = initRes.data.key || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
       const prefillData = initRes.data.prefill || {};
+      const recoveryPrefill = recoveredPrefillRef.current || {};
 
       const options = {
         key: rzpKey,
@@ -423,9 +443,9 @@ function CartContent() {
             : 'Luxury Timepiece Purchase',
         image: '/fylex_logo.png',
         prefill: {
-          name: user?.name || prefillData.name || '',
-          email: user?.email || prefillData.email || '',
-          contact: user?.mobile || prefillData.contact || '',
+          name: user?.name || prefillData.name || recoveryPrefill.name || '',
+          email: user?.email || prefillData.email || recoveryPrefill.email || '',
+          contact: user?.mobile || prefillData.contact || recoveryPrefill.contact || '',
         },
         theme: { color: '#000000' },
         handler: async (response) => {
@@ -499,14 +519,119 @@ function CartContent() {
     handleFinalizeSuccess,
   ]);
 
-  // Auto-open Magic Checkout if redirected from legacy /checkout?autocheckout=1
+  // Restore abandoned cart across browsers/devices when opened from a WhatsApp recovery link
+  useEffect(() => {
+    const recoverToken = searchParams?.get('recover') || '';
+    if (!recoverToken || authLoading || recoveredTokenRef.current === recoverToken) {
+      return;
+    }
+
+    recoveredTokenRef.current = recoverToken;
+    let cancelled = false;
+    let completed = false;
+
+    const restoreAbandonedCart = async () => {
+      setIsRecovering(true);
+      setRecoveryReady(false);
+      setTotalsSynced(false);
+      setCheckoutError('');
+      setCheckoutStatusText('Restoring your watch for checkout...');
+
+      const storedGuest =
+        typeof window !== 'undefined' ? localStorage.getItem('fylexx_guest_id') || '' : '';
+      const currentTargetUserId = user?.id ? String(user.id) : storedGuest || guestId || '';
+
+      const res = await recoverCartApi(recoverToken, currentTargetUserId);
+      if (cancelled) return;
+      completed = true;
+
+      if (!res?.success || !res?.data?.recovered) {
+        setIsRecovering(false);
+        setRecoveryReady(true);
+        setCheckoutStatusText('');
+        setCheckoutError(
+          res?.data?.message || res?.error || 'This checkout link has expired or is no longer active.',
+        );
+        if (typeof window !== 'undefined' && window.location?.search) {
+          window.history.replaceState(null, '', '/cart');
+        }
+        return;
+      }
+
+      const { sessionId: adoptedSessionId, cart: restoredCart, prefill } = res.data;
+      if (prefill && (prefill.contact || prefill.name)) {
+        recoveredPrefillRef.current = prefill;
+      }
+      if (adoptedSessionId && !user?.id) {
+        adoptGuestId(adoptedSessionId);
+      }
+
+      // Leave coupon input clear so shoppers can enter coupons inside Razorpay checkout.
+      setAppliedCoupon('');
+      setCouponInput('');
+      setCouponErrorMsg('');
+
+      if (restoredCart) {
+        hydrateCartData(restoredCart);
+      }
+
+      setIsRecovering(false);
+      setRecoveryReady(true);
+      setCheckoutStatusText('');
+    };
+
+    restoreAbandonedCart();
+
+    return () => {
+      cancelled = true;
+      if (!completed && recoveredTokenRef.current === recoverToken) {
+        recoveredTokenRef.current = '';
+      }
+    };
+  }, [searchParams, authLoading, user?.id, guestId, adoptGuestId, hydrateCartData]);
+
+  // Preload Razorpay Magic SDK immediately for direct recovery / auto-checkout arrivals
+  useEffect(() => {
+    const hasAuto = searchParams?.get('autocheckout') === '1' || Boolean(searchParams?.get('recover'));
+    if (hasAuto) {
+      ensureRazorpayScript();
+    }
+  }, [searchParams]);
+
+  // Auto-open Magic Checkout from /checkout redirect or WhatsApp cart-recovery links
   useEffect(() => {
     const shouldAuto = searchParams?.get('autocheckout') === '1';
-    if (shouldAuto && !autoTriggeredRef.current && items.length > 0 && !isCalculating) {
-      autoTriggeredRef.current = true;
-      handleOneClickCheckout();
+    const recoverParam = searchParams?.get('recover') || '';
+    const isReadyForRecovery = !recoverParam || recoveryReady;
+
+    if (
+      !shouldAuto ||
+      autoTriggeredRef.current ||
+      !isReadyForRecovery ||
+      isRecovering ||
+      cartLoading ||
+      isCalculating ||
+      !totalsSynced ||
+      items.length === 0
+    ) {
+      return;
     }
-  }, [searchParams, items.length, isCalculating, handleOneClickCheckout]);
+
+    autoTriggeredRef.current = true;
+    if (typeof window !== 'undefined' && window.location?.search) {
+      window.history.replaceState(null, '', '/cart');
+    }
+    handleOneClickCheckout();
+  }, [
+    searchParams,
+    recoveryReady,
+    isRecovering,
+    cartLoading,
+    isCalculating,
+    totalsSynced,
+    items.length,
+    handleOneClickCheckout,
+  ]);
 
   const handleFreePinChange = async (val) => {
     const clean = val.replace(/\D/g, '').slice(0, 6);

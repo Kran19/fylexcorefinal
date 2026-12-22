@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsNumber, Min, IsOptional } from 'class-validator';
+import { IsNotEmpty, IsNumber, Min, IsOptional, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class AddToCartDto {
@@ -28,5 +28,16 @@ export class UpdateCartItemDto {
   @Min(1)
   quantity: number;
 }
+
+export class RecoverCartDto {
+  @IsNotEmpty()
+  @IsString()
+  token: string;
+
+  @IsOptional()
+  @IsString()
+  userId?: string;
+}
+
 
 

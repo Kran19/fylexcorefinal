@@ -125,6 +125,8 @@ export const updateCartQtyApi = (userId, id, quantity) =>
 
 export const mergeCartApi = (guestSessionId, userId) => request('POST', '/cart/merge', { guestSessionId, userId });
 
+export const recoverCartApi = (token, userId) => request('POST', '/cart/recover', { token, userId });
+
 // Wishlist API
 export const fetchWishlist = (userId) => request('GET', userId ? `/wishlist?customerId=${userId}` : '/wishlist');
 

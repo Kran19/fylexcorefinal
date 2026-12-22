@@ -9,7 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { CartService } from './cart.service';
-import { AddToCartDto, UpdateCartItemDto } from './dto/cart.dto';
+import { AddToCartDto, UpdateCartItemDto, RecoverCartDto } from './dto/cart.dto';
 
 @Controller('cart')
 export class CartController {
@@ -27,6 +27,11 @@ export class CartController {
     @Body() addToCartDto: AddToCartDto,
   ) {
     return this.cartService.addItem(userId, addToCartDto);
+  }
+
+  @Post('recover')
+  async recoverCart(@Body() recoverDto: RecoverCartDto) {
+    return this.cartService.recoverCart(recoverDto.token, recoverDto.userId);
   }
 
   @Post('merge')
